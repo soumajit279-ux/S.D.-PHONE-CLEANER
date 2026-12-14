@@ -17,11 +17,20 @@
 
 ---
 
-## Android Mobile UI Preview
+## Android Mobile UI Walkthrough (Markers 1–6)
 
 <div align="center">
-  <img src="docs/screenshots/android_ui_showcase.png" alt="S.D.PHONE CLEANER v3.0 Android Mobile Interface" width="900" />
+  <img src="docs/screenshots/android_ui_showcase.png" alt="S.D.PHONE CLEANER v3.0 Android Mobile Interface Walkthrough" width="960" />
 </div>
+
+| Marker | Feature | What It Does |
+| :---: | --- | --- |
+| **1** | **Total Storage & Health Score** | Reads hardware Total/Used/Free storage via `StorageStatsManager` and calculates your live Storage Health Score (`0–100`). |
+| **2** | **Smart Scan / Pick Folder** | **Smart Scan** analyzes Photos, Videos, Audio, APKs & Docs; **Pick Folder** inspects specific folders like `Downloads` or `WhatsApp`. |
+| **3** | **Smart Quick Wins** | One-tap filters for **Duplicates**, **Social / WA & Screenshots**, **Large >10MB**, and **APK Installers**. |
+| **4** | **One-Tap Auto Select** | Keeps the best/original photo safe (`Keep Best`) and selects only extra duplicate copies for cleanup. |
+| **5** | **Exact + Similar Photos** | Detects 100% identical files (`SHA-256`) and visually similar compressed copies (`dHash`) with real thumbnail previews. |
+| **6** | **Explicit Permission Gate** | Deletion stays locked until you review selected files, tick explicit permission, and confirm via Android's system delete prompt. |
 
 ### Why Users Love S.D.PHONE CLEANER (Android)
 - **Live Tech Blue & White Interface:** Animated aurora tech background, glass cards, and custom glossy icon—zero clutter, **100% ad-free**.
