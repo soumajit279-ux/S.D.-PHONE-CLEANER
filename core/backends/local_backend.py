@@ -155,7 +155,7 @@ class LocalStorageBackend(StorageBackend):
                             break
                         try:
                             if entry.is_dir(follow_symlinks=False):
-                                if entry.name.lower() in SKIP_DIRS:
+                                if entry.name.startswith(".") or entry.name.lower() in SKIP_DIRS:
                                     continue
                                 stack.append(entry.path)
                             elif entry.is_file(follow_symlinks=False):

@@ -134,14 +134,12 @@ class CleanerEngine:
                 by_size[item.size_bytes].append(item)
 
         size_candidates = [grp for grp in by_size.values() if len(grp) >= 2]
-        total_candidates = sum(len(g) for g in size_candidates)
-        processed = 0
-
+        total_groups = len(size_candidates)
         by_sha: dict[str, list[FileItem]] = defaultdict(list)
 
         if isinstance(backend, ADBStorageBackend) and size_candidates:
             if progress_cb:
-                progress_cb("Computing SHA-256 on phone via ADB...", 0, total_candidates)
+                progress_cb("Computing SHA-256 on phone via ADB...", 0, total_groups)
             by_serial: dict[str, list[FileItem]] = defaultdict(list)
             for grp in size_candidates:
                 for it in grp:
@@ -156,9 +154,11 @@ class CleanerEngine:
                         it.sha256 = digest
                         by_sha[digest].append(it)
         else:
-            for grp in size_candidates:
+            for g_idx, grp in enumerate(size_candidates, start=1):
                 if cancel_check and cancel_check():
                     break
+                if progress_cb and (g_idx == 1 or g_idx % 5 == 0 or g_idx == total_groups):
+                    progress_cb(f"Checking duplicates ({g_idx}/{total_groups}): {grp[0].name}", g_idx, max(1, total_groups))
                 # Fast pre-filter with partial hash for local files
                 if isinstance(backend, LocalStorageBackend):
                     by_partial: dict[str, list[FileItem]] = defaultdict(list)
@@ -176,9 +176,6 @@ class CleanerEngine:
                     for it in sg:
                         if cancel_check and cancel_check():
                             break
-                        processed += 1
-                        if progress_cb and (processed == 1 or processed % 5 == 0 or processed == total_candidates):
-                            progress_cb(f"Checking duplicate hash ({processed}/{total_candidates}): {it.name}", processed, max(1, total_candidates))
                         local_copy = backend.ensure_local_copy(it, self.cache_dir)
                         if not local_copy:
                             continue
