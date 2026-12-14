@@ -21,6 +21,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -41,6 +43,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -50,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,13 +66,17 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 data class PhoneItem(
     val uri: Uri,
     val name: String,
     val category: String,
     val sizeBytes: Long,
-    val modifiedSec: Long = 0L
+    val modifiedSec: Long = 0L,
+    val relPath: String = ""
 )
 
 data class DuplicateGroup(
@@ -103,17 +111,107 @@ class MainActivity : ComponentActivity() {
 
 private val BrandBlue = Color(0xFF1A73E8)
 private val SkyBlue = Color(0xFF0EA5E9)
+private val CyanGlow = Color(0xFF06B6D4)
 private val DeepBlue = Color(0xFF0B57D0)
 private val SoftBlue = Color(0xFFE8F0FE)
-private val BorderBlue = Color(0xFFDCE6F5)
-private val CanvasBg = Color(0xFFF3F7FF)
+private val BorderBlue = Color(0xFFBFDBFE)
+private val GlassWhite = Color(0xEBFFFFFF)
 private val SafeGreen = Color(0xFF10B981)
 private val DangerRed = Color(0xFFEF4444)
 
 private const val GITHUB_LATEST_RELEASE_API =
     "https://api.github.com/repos/soumajit279-ux/S.D.-PHONE-CLEANER/releases/latest"
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LiveTechBackground(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "techBg")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "phase"
+    )
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+
+        // Base clean sky-tech gradient
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFFE8F1FF), Color(0xFFF3F8FF), Color(0xFFE0F2FE))
+            )
+        )
+
+        // Subtle tech dot matrix grid
+        val step = 52f
+        var gx = step * 0.5f
+        while (gx < w) {
+            var gy = step * 0.5f
+            while (gy < h) {
+                drawCircle(
+                    color = BrandBlue.copy(alpha = 0.06f),
+                    radius = 2.2f,
+                    center = Offset(gx, gy)
+                )
+                gy += step
+            }
+            gx += step
+        }
+
+        // Animated floating aurora orbs (live website feel)
+        val orb1 = Offset(w * (0.22f + 0.14f * cos(phase)), h * (0.18f + 0.08f * sin(phase)))
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(BrandBlue.copy(alpha = 0.22f), Color.Transparent),
+                center = orb1,
+                radius = w * 0.65f
+            ),
+            radius = w * 0.65f,
+            center = orb1
+        )
+
+        val orb2 = Offset(w * (0.82f + 0.12f * sin(phase * 1.2f)), h * (0.48f + 0.10f * cos(phase)))
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(CyanGlow.copy(alpha = 0.20f), Color.Transparent),
+                center = orb2,
+                radius = w * 0.58f
+            ),
+            radius = w * 0.58f,
+            center = orb2
+        )
+
+        val orb3 = Offset(w * (0.35f + 0.15f * sin(phase * 0.8f)), h * (0.84f + 0.07f * cos(phase * 1.3f)))
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(SkyBlue.copy(alpha = 0.18f), Color.Transparent),
+                center = orb3,
+                radius = w * 0.52f
+            ),
+            radius = w * 0.52f,
+            center = orb3
+        )
+
+        // Soft geometric circuit rings
+        drawCircle(
+            color = BrandBlue.copy(alpha = 0.08f),
+            radius = w * 0.44f,
+            center = Offset(w * 0.92f, h * 0.15f),
+            style = Stroke(width = 2.5f)
+        )
+        drawCircle(
+            color = CyanGlow.copy(alpha = 0.09f),
+            radius = w * 0.36f,
+            center = Offset(w * 0.08f, h * 0.72f),
+            style = Stroke(width = 2.5f)
+        )
+    }
+}
+
 @Composable
 fun SDPhoneCleanerApp() {
     val context = LocalContext.current
@@ -130,7 +228,7 @@ fun SDPhoneCleanerApp() {
     var previewItem by remember { mutableStateOf<PhoneItem?>(null) }
 
     var scanning by remember { mutableStateOf(false) }
-    var scanStatus by remember { mutableStateOf("Tap Smart Scan to inspect Photos, Videos, APKs & Duplicates") }
+    var scanStatus by remember { mutableStateOf("Tap Smart Scan to unlock insights & clean duplicates") }
     var totalFreedSession by remember { mutableStateOf(0L) }
 
     var showPermissionDialog by remember { mutableStateOf(false) }
@@ -140,7 +238,6 @@ fun SDPhoneCleanerApp() {
     var showUpdateDialog by remember { mutableStateOf(false) }
     var updateCheckMessage by remember { mutableStateOf<String?>(null) }
 
-    // Automatic ad-free update check on launch
     LaunchedEffect(Unit) {
         val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER)
         if (upd != null) {
@@ -169,28 +266,30 @@ fun SDPhoneCleanerApp() {
         if (treeUri != null) {
             scope.launch {
                 scanning = true
-                scanStatus = "Scanning selected folder..."
+                scanStatus = "Deep scanning folder..."
                 val scanned = withContext(Dispatchers.IO) {
                     val root = DocumentFile.fromTreeUri(context, treeUri)
                     val out = mutableListOf<PhoneItem>()
-                    fun walk(dir: DocumentFile?) {
+                    fun walk(dir: DocumentFile?, prefix: String) {
                         dir?.listFiles()?.forEach { f ->
-                            if (f.isDirectory) walk(f)
+                            val name = f.name ?: "file"
+                            val pathStr = if (prefix.isEmpty()) name else "$prefix/$name"
+                            if (f.isDirectory) walk(f, pathStr)
                             else if (f.isFile) {
-                                val name = f.name ?: "file"
                                 out.add(
                                     PhoneItem(
                                         uri = f.uri,
                                         name = name,
                                         category = classifyName(name),
                                         sizeBytes = f.length(),
-                                        modifiedSec = f.lastModified() / 1000L
+                                        modifiedSec = f.lastModified() / 1000L,
+                                        relPath = pathStr
                                     )
                                 )
                             }
                         }
                     }
-                    walk(root)
+                    walk(root, "")
                     out
                 }
                 val merged = (itemsList + scanned).distinctBy { it.uri.toString() }.sortedByDescending { it.sizeBytes }
@@ -199,7 +298,7 @@ fun SDPhoneCleanerApp() {
                 dupGroups = findAllDuplicates(context, merged)
                 deviceSpace = readDeviceSpace(context)
                 scanning = false
-                scanStatus = "Scanned ${merged.size} files • ${dupGroups.size} duplicate group(s) found"
+                scanStatus = "Analyzed ${merged.size} files • ${dupGroups.size} duplicate group(s)"
             }
         }
     }
@@ -209,15 +308,15 @@ fun SDPhoneCleanerApp() {
     ) {
         scope.launch {
             scanning = true
-            scanStatus = "Scanning Photos, Videos, Audio & Files..."
+            scanStatus = "Scanning Photos, Videos, APKs, Audio & Social Clutter..."
             val media = scanMediaStore(context)
             val merged = (itemsList + media).distinctBy { it.uri.toString() }.sortedByDescending { it.sizeBytes }
             itemsList = merged
-            scanStatus = "Checking exact & similar duplicate photos..."
+            scanStatus = "Running AI-free exact & perceptual photo matching..."
             dupGroups = findAllDuplicates(context, merged)
             deviceSpace = readDeviceSpace(context)
             scanning = false
-            scanStatus = "Scanned ${merged.size} files • ${dupGroups.size} duplicate group(s) found"
+            scanStatus = "Analyzed ${merged.size} files • ${dupGroups.size} duplicate group(s)"
         }
     }
 
@@ -242,170 +341,180 @@ fun SDPhoneCleanerApp() {
         }
     }
     val totalReclaimable = remember(dupGroups) { dupGroups.sumOf { it.reclaimableBytes } }
-    val largeCount = remember(itemsList) { itemsList.count { it.sizeBytes >= 10L * 1024L * 1024L } }
+    val largeItems = remember(itemsList) { itemsList.filter { it.sizeBytes >= 10L * 1024L * 1024L } }
+    val socialItems = remember(itemsList) {
+        itemsList.filter { isSocialOrScreenshot(it) }
+    }
 
     val filteredItems = remember(itemsList, categoryFilter, searchQuery) {
         itemsList.filter { item ->
             val catOk = when (categoryFilter) {
                 "All" -> true
                 "Large (>10MB)" -> item.sizeBytes >= 10L * 1024L * 1024L
+                "Social/Screenshots" -> isSocialOrScreenshot(item)
                 else -> item.category == categoryFilter
             }
-            val queryOk = searchQuery.isBlank() || item.name.contains(searchQuery, ignoreCase = true)
+            val queryOk = searchQuery.isBlank() ||
+                item.name.contains(searchQuery, ignoreCase = true) ||
+                item.relPath.contains(searchQuery, ignoreCase = true)
             catOk && queryOk
         }
     }
 
-    Scaffold(
-        topBar = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Brush.horizontalGradient(listOf(DeepBlue, BrandBlue, SkyBlue)))
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Live animated tech background behind entire app
+        LiveTechBackground()
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.horizontalGradient(listOf(DeepBlue, BrandBlue, SkyBlue)))
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Surface(
-                        color = Color.White,
-                        shape = RoundedCornerShape(12.dp),
-                        shadowElevation = 3.dp,
-                        modifier = Modifier.size(42.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(25.dp))
-                        }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("S.D.PHONE CLEANER", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                        Text(
-                            if (totalFreedSession > 0L) "Freed ${formatBytes(totalFreedSession)} • Ad-Free"
-                            else "Ad-Free • Permission-Safe Cleaner",
-                            color = Color.White.copy(alpha = 0.90f),
-                            fontSize = 11.sp
+                        Image(
+                            painter = painterResource(id = R.drawable.sd_logo),
+                            contentDescription = "S.D.PHONE CLEANER Logo",
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
                         )
-                    }
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                updateCheckMessage = "Checking for updates..."
-                                val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER)
-                                if (upd != null) {
-                                    availableUpdate = upd
-                                    updateCheckMessage = null
-                                    showUpdateDialog = true
-                                } else {
-                                    updateCheckMessage = "You already have the latest version (v${BuildConfig.VERSION_NAME})."
-                                }
-                            }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("S.D.PHONE CLEANER", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                            Text(
+                                if (totalFreedSession > 0L) "Freed ${formatBytes(totalFreedSession)} • Zero Ads"
+                                else "Smart Shield • Zero Ads • v${BuildConfig.VERSION_NAME}",
+                                color = Color.White.copy(alpha = 0.90f),
+                                fontSize = 11.sp
+                            )
                         }
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (availableUpdate != null) {
-                                    Badge(containerColor = SafeGreen)
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    updateCheckMessage = "Checking for updates..."
+                                    val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER)
+                                    if (upd != null) {
+                                        availableUpdate = upd
+                                        updateCheckMessage = null
+                                        showUpdateDialog = true
+                                    } else {
+                                        updateCheckMessage = "You're on the latest ad-free version (v${BuildConfig.VERSION_NAME})."
+                                    }
                                 }
                             }
                         ) {
-                            Icon(Icons.Rounded.SystemUpdate, contentDescription = "Check Updates", tint = Color.White)
+                            BadgedBox(
+                                badge = {
+                                    if (availableUpdate != null) Badge(containerColor = SafeGreen)
+                                }
+                            ) {
+                                Icon(Icons.Rounded.SystemUpdate, contentDescription = "Check Updates", tint = Color.White)
+                            }
                         }
                     }
                 }
+            },
+            bottomBar = {
+                NavigationBar(containerColor = Color.White.copy(alpha = 0.96f), tonalElevation = 8.dp) {
+                    NavigationBarItem(
+                        selected = currentNav == 0,
+                        onClick = { currentNav = 0 },
+                        icon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) },
+                        label = { Text("Overview") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = DeepBlue, indicatorColor = SoftBlue)
+                    )
+                    NavigationBarItem(
+                        selected = currentNav == 1,
+                        onClick = { currentNav = 1 },
+                        icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
+                        label = { Text("All Data (${itemsList.size})") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = DeepBlue, indicatorColor = SoftBlue)
+                    )
+                    NavigationBarItem(
+                        selected = currentNav == 2,
+                        onClick = { currentNav = 2 },
+                        icon = { Icon(Icons.Rounded.AutoAwesomeMotion, contentDescription = null) },
+                        label = { Text("Duplicates (${dupGroups.size})") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = DeepBlue, indicatorColor = SoftBlue)
+                    )
+                }
+            },
+            floatingActionButton = {
+                if (selectedUris.isNotEmpty()) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            permissionChecked = false
+                            showPermissionDialog = true
+                        },
+                        containerColor = DangerRed,
+                        contentColor = Color.White,
+                        icon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
+                        text = { Text("Clean (${selectedUris.size})") }
+                    )
+                }
             }
-        },
-        bottomBar = {
-            NavigationBar(containerColor = Color.White, tonalElevation = 6.dp) {
-                NavigationBarItem(
-                    selected = currentNav == 0,
-                    onClick = { currentNav = 0 },
-                    icon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) },
-                    label = { Text("Overview") },
-                    colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = DeepBlue, indicatorColor = SoftBlue)
-                )
-                NavigationBarItem(
-                    selected = currentNav == 1,
-                    onClick = { currentNav = 1 },
-                    icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
-                    label = { Text("All Data (${itemsList.size})") },
-                    colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = DeepBlue, indicatorColor = SoftBlue)
-                )
-                NavigationBarItem(
-                    selected = currentNav == 2,
-                    onClick = { currentNav = 2 },
-                    icon = { Icon(Icons.Rounded.AutoAwesomeMotion, contentDescription = null) },
-                    label = { Text("Duplicates (${dupGroups.size})") },
-                    colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = DeepBlue, indicatorColor = SoftBlue)
-                )
-            }
-        },
-        floatingActionButton = {
-            if (selectedUris.isNotEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = {
-                        permissionChecked = false
-                        showPermissionDialog = true
-                    },
-                    containerColor = DangerRed,
-                    contentColor = Color.White,
-                    icon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
-                    text = { Text("Clean (${selectedUris.size})") }
-                )
-            }
-        },
-        containerColor = CanvasBg
-    ) { pad ->
-        Box(modifier = Modifier.padding(pad).fillMaxSize()) {
-            when (currentNav) {
-                0 -> DashboardTab(
-                    deviceSpace = deviceSpace,
-                    itemsList = itemsList,
-                    catStats = catStats,
-                    dupGroups = dupGroups,
-                    totalReclaimable = totalReclaimable,
-                    largeCount = largeCount,
-                    scanning = scanning,
-                    scanStatus = scanStatus,
-                    availableUpdate = availableUpdate,
-                    updateCheckMessage = updateCheckMessage,
-                    onOpenUpdate = { showUpdateDialog = true },
-                    onSmartScan = { triggerSmartScan() },
-                    onDeepFolder = { folderPicker.launch(null) },
-                    onOpenCategory = { cat ->
-                        categoryFilter = cat
-                        currentNav = 1
-                    },
-                    onOpenDuplicates = { currentNav = 2 }
-                )
-                1 -> AllDataTab(
-                    items = filteredItems,
-                    categoryFilter = categoryFilter,
-                    searchQuery = searchQuery,
-                    selectedUris = selectedUris,
-                    onSelectCategory = { categoryFilter = it },
-                    onSearchChange = { searchQuery = it },
-                    onPreview = { previewItem = it },
-                    onToggle = { uri, checked ->
-                        selectedUris = if (checked) selectedUris + uri else selectedUris - uri
-                    }
-                )
-                2 -> DuplicatesTab(
-                    dupGroups = dupGroups,
-                    totalReclaimable = totalReclaimable,
-                    selectedUris = selectedUris,
-                    onSelectAllExtras = {
-                        val extras = dupGroups.flatMap { it.items.drop(1) }.map { it.uri }.toSet()
-                        selectedUris = selectedUris + extras
-                    },
-                    onClearSelection = { selectedUris = emptySet() },
-                    onPreview = { previewItem = it },
-                    onToggle = { uri, checked ->
-                        selectedUris = if (checked) selectedUris + uri else selectedUris - uri
-                    }
-                )
+        ) { pad ->
+            Box(modifier = Modifier.padding(pad).fillMaxSize()) {
+                when (currentNav) {
+                    0 -> DashboardTab(
+                        deviceSpace = deviceSpace,
+                        itemsList = itemsList,
+                        catStats = catStats,
+                        dupGroups = dupGroups,
+                        totalReclaimable = totalReclaimable,
+                        largeCount = largeItems.size,
+                        largeBytes = largeItems.sumOf { it.sizeBytes },
+                        socialCount = socialItems.size,
+                        socialBytes = socialItems.sumOf { it.sizeBytes },
+                        scanning = scanning,
+                        scanStatus = scanStatus,
+                        availableUpdate = availableUpdate,
+                        updateCheckMessage = updateCheckMessage,
+                        onOpenUpdate = { showUpdateDialog = true },
+                        onSmartScan = { triggerSmartScan() },
+                        onDeepFolder = { folderPicker.launch(null) },
+                        onOpenCategory = { cat ->
+                            categoryFilter = cat
+                            currentNav = 1
+                        },
+                        onOpenDuplicates = { currentNav = 2 }
+                    )
+                    1 -> AllDataTab(
+                        items = filteredItems,
+                        categoryFilter = categoryFilter,
+                        searchQuery = searchQuery,
+                        selectedUris = selectedUris,
+                        onSelectCategory = { categoryFilter = it },
+                        onSearchChange = { searchQuery = it },
+                        onPreview = { previewItem = it },
+                        onToggle = { uri, checked ->
+                            selectedUris = if (checked) selectedUris + uri else selectedUris - uri
+                        }
+                    )
+                    2 -> DuplicatesTab(
+                        dupGroups = dupGroups,
+                        totalReclaimable = totalReclaimable,
+                        selectedUris = selectedUris,
+                        onSelectAllExtras = {
+                            val extras = dupGroups.flatMap { it.items.drop(1) }.map { it.uri }.toSet()
+                            selectedUris = selectedUris + extras
+                        },
+                        onClearSelection = { selectedUris = emptySet() },
+                        onPreview = { previewItem = it },
+                        onToggle = { uri, checked ->
+                            selectedUris = if (checked) selectedUris + uri else selectedUris - uri
+                        }
+                    )
+                }
             }
         }
     }
@@ -464,6 +573,9 @@ fun SDPhoneCleanerApp() {
                         Column(Modifier.padding(12.dp)) {
                             Text("Category: ${item.category}", fontSize = 13.sp, color = DeepBlue, fontWeight = FontWeight.SemiBold)
                             Text("Size: ${formatBytes(item.sizeBytes)}", fontSize = 13.sp, color = Color(0xFF1E293B))
+                            if (item.relPath.isNotBlank()) {
+                                Text("Location: ${item.relPath}", fontSize = 11.sp, color = Color(0xFF475569))
+                            }
                         }
                     }
                 }
@@ -575,6 +687,9 @@ private fun DashboardTab(
     dupGroups: List<DuplicateGroup>,
     totalReclaimable: Long,
     largeCount: Int,
+    largeBytes: Long,
+    socialCount: Int,
+    socialBytes: Long,
     scanning: Boolean,
     scanStatus: String,
     availableUpdate: UpdateInfo?,
@@ -586,6 +701,15 @@ private fun DashboardTab(
     onOpenDuplicates: () -> Unit
 ) {
     val usedPct = if (deviceSpace.totalBytes > 0) (deviceSpace.usedBytes.toFloat() / deviceSpace.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+    val healthScore = (100 - (usedPct * 55).toInt() - (dupGroups.size * 3).coerceAtMost(25)).coerceIn(25, 99)
+
+    val pulseInf = rememberInfiniteTransition(label = "radar")
+    val radarAlpha by pulseInf.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.90f,
+        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
+        label = "alpha"
+    )
 
     Column(
         modifier = Modifier
@@ -615,25 +739,34 @@ private fun DashboardTab(
                 }
             }
         } else if (updateCheckMessage != null) {
-            Text(updateCheckMessage, fontSize = 12.sp, color = DeepBlue, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
+            Surface(color = GlassWhite, shape = RoundedCornerShape(12.dp)) {
+                Text(updateCheckMessage, fontSize = 12.sp, color = DeepBlue, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(10.dp))
+            }
         }
 
-        // Hero Blue Storage Card
+        // Futuristic Blue Hero Card
         Card(
-            shape = RoundedCornerShape(20.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            shape = RoundedCornerShape(22.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.linearGradient(listOf(DeepBlue, BrandBlue, SkyBlue)))
+                    .background(Brush.linearGradient(listOf(DeepBlue, BrandBlue, CyanGlow)))
                     .padding(18.dp)
             ) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(modifier = Modifier.size(94.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(98.dp), contentAlignment = Alignment.Center) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
+                                if (scanning) {
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = radarAlpha * 0.4f),
+                                        radius = size.minDimension * 0.52f,
+                                        style = Stroke(width = 6f)
+                                    )
+                                }
                                 drawArc(
                                     color = Color.White.copy(alpha = 0.25f),
                                     startAngle = -90f,
@@ -650,15 +783,23 @@ private fun DashboardTab(
                                 )
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("${(usedPct * 100).toInt()}%", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = Color.White)
+                                Text("${(usedPct * 100).toInt()}%", fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, color = Color.White)
                                 Text("USED", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold)
                             }
                         }
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Total Phone Storage", color = Color.White.copy(alpha = 0.88f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text(formatBytes(deviceSpace.totalBytes), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)
-                            Spacer(Modifier.height(4.dp))
+                            Surface(color = Color.White.copy(alpha = 0.20f), shape = RoundedCornerShape(20.dp)) {
+                                Text(
+                                    "Health Score: $healthScore/100",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text("Total Storage: ${formatBytes(deviceSpace.totalBytes)}", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
                             Text("Used: ${formatBytes(deviceSpace.usedBytes)}", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp)
                             Text("Free: ${formatBytes(deviceSpace.freeBytes)}", color = Color(0xFFD1FAE5), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
@@ -673,14 +814,14 @@ private fun DashboardTab(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Smart Scan", fontWeight = FontWeight.ExtraBold)
                         }
                         OutlinedButton(
                             onClick = onDeepFolder,
                             shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.2.dp, Color.White.copy(alpha = 0.75f)),
+                            border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.8f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -699,21 +840,20 @@ private fun DashboardTab(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text(scanStatus, fontSize = 12.sp, color = Color.White.copy(alpha = 0.92f))
+                    Text(scanStatus, fontSize = 12.sp, color = Color.White.copy(alpha = 0.95f))
                 }
             }
         }
 
-        // Visual Category Distribution Bar (if scanned)
         if (itemsList.isNotEmpty()) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = GlassWhite),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().border(1.dp, BorderBlue, RoundedCornerShape(16.dp))
             ) {
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Analyzed Data", fontWeight = FontWeight.ExtraBold, color = DeepBlue, fontSize = 14.sp)
+                        Text("Live Storage Breakdown", fontWeight = FontWeight.ExtraBold, color = DeepBlue, fontSize = 14.sp)
                         Spacer(Modifier.weight(1f))
                         Text("${formatBytes(itemsList.sumOf { it.sizeBytes })} • ${itemsList.size} files", fontSize = 12.sp, color = Color(0xFF475569), fontWeight = FontWeight.SemiBold)
                     }
@@ -723,48 +863,52 @@ private fun DashboardTab(
             }
         }
 
-        // Quick Action Highlights: Duplicates + Large Files
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SoftBlue),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .border(1.dp, Color(0xFFBFDBFE), RoundedCornerShape(16.dp))
-                    .clickable { onOpenDuplicates() }
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = DeepBlue)
-                    Spacer(Modifier.height(6.dp))
-                    Text("Duplicates", fontWeight = FontWeight.ExtraBold, color = DeepBlue, fontSize = 14.sp)
-                    Text(
-                        if (dupGroups.isEmpty()) "Tap Smart Scan"
-                        else "${dupGroups.size} grp • ${formatBytes(totalReclaimable)}",
-                        fontSize = 12.sp,
-                        color = Color(0xFF1E3A8A),
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
+        Text("Smart Quick Wins (Better Than Phone Manager)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF0F172A))
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .border(1.dp, BorderBlue, RoundedCornerShape(16.dp))
-                    .clickable { onOpenCategory("Large (>10MB)") }
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    Icon(Icons.Rounded.Storage, contentDescription = null, tint = SkyBlue)
-                    Spacer(Modifier.height(6.dp))
-                    Text("Large Files", fontWeight = FontWeight.ExtraBold, color = Color(0xFF0F172A), fontSize = 14.sp)
-                    Text("$largeCount item(s) >10MB", fontSize = 12.sp, color = Color(0xFF64748B))
-                }
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            QuickWinCard(
+                title = "Duplicates",
+                subtitle = if (dupGroups.isEmpty()) "Exact + Similar" else "${dupGroups.size} grp • ${formatBytes(totalReclaimable)}",
+                icon = Icons.Rounded.PhotoLibrary,
+                accent = BrandBlue,
+                highlight = true,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenDuplicates
+            )
+            QuickWinCard(
+                title = "Social / WA",
+                subtitle = "$socialCount item(s) • ${formatBytes(socialBytes)}",
+                icon = Icons.Rounded.ChatBubbleOutline,
+                accent = CyanGlow,
+                highlight = false,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenCategory("Social/Screenshots") }
+            )
         }
 
-        Text("Storage Categories", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF0F172A))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            QuickWinCard(
+                title = "Large >10MB",
+                subtitle = "$largeCount item(s) • ${formatBytes(largeBytes)}",
+                icon = Icons.Rounded.Storage,
+                accent = SkyBlue,
+                highlight = false,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenCategory("Large (>10MB)") }
+            )
+            val (apkCnt, apkBytes) = catStats["APKs"] ?: (0 to 0L)
+            QuickWinCard(
+                title = "APK Installers",
+                subtitle = "$apkCnt file(s) • ${formatBytes(apkBytes)}",
+                icon = Icons.Rounded.Android,
+                accent = Color(0xFF6366F1),
+                highlight = false,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenCategory("APKs") }
+            )
+        }
+
+        Text("All Categories", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF0F172A))
 
         val cardSpecs = listOf(
             Triple("Photos", Icons.Rounded.Image, BrandBlue),
@@ -793,7 +937,7 @@ private fun DashboardTab(
         }
 
         Surface(
-            color = Color.White,
+            color = GlassWhite,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().border(1.dp, BorderBlue, RoundedCornerShape(14.dp))
         ) {
@@ -801,11 +945,37 @@ private fun DashboardTab(
                 Icon(Icons.Rounded.Shield, contentDescription = null, tint = SafeGreen)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "100% Ad-Free & Permission-Safe: Uses official Android storage APIs and always asks your explicit permission before deleting any file.",
+                    "100% Ad-Free & Permission-Safe: Zero trackers, zero forced ads, and never deletes any file without your explicit permission.",
                     fontSize = 12.sp,
                     color = Color(0xFF334155)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickWinCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    highlight: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = if (highlight) SoftBlue.copy(alpha = 0.94f) else GlassWhite),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .border(1.dp, if (highlight) Color(0xFF93C5FD) else BorderBlue, RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Icon(icon, contentDescription = null, tint = accent)
+            Spacer(Modifier.height(6.dp))
+            Text(title, fontWeight = FontWeight.ExtraBold, color = DeepBlue, fontSize = 14.sp)
+            Text(subtitle, fontSize = 11.sp, color = Color(0xFF334155), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -850,7 +1020,7 @@ private fun CategoryStatCard(
     onClick: () -> Unit
 ) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = GlassWhite),
         shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier
@@ -859,7 +1029,7 @@ private fun CategoryStatCard(
     ) {
         Column(Modifier.padding(14.dp)) {
             Box(
-                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.12f)),
+                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
@@ -887,18 +1057,18 @@ private fun AllDataTab(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
-            placeholder = { Text("Search filename, .apk, .mp4...") },
+            placeholder = { Text("Search filename, WhatsApp, .apk, .mp4...") },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = BrandBlue) },
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(12.dp))
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().background(GlassWhite, RoundedCornerShape(14.dp))
         )
         Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("All", "Photos", "Videos", "APKs", "Audio", "Files & Docs", "Large (>10MB)").forEach { cat ->
+            listOf("All", "Photos", "Videos", "APKs", "Audio", "Files & Docs", "Social/Screenshots", "Large (>10MB)").forEach { cat ->
                 FilterChip(
                     selected = categoryFilter == cat,
                     onClick = { onSelectCategory(cat) },
@@ -909,7 +1079,9 @@ private fun AllDataTab(
         Spacer(Modifier.height(8.dp))
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No files here yet. Tap Overview → Smart Scan.", color = Color.Gray)
+                Surface(color = GlassWhite, shape = RoundedCornerShape(14.dp)) {
+                    Text("No matching files yet. Tap Overview → Smart Scan.", color = Color(0xFF475569), modifier = Modifier.padding(16.dp))
+                }
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
@@ -939,9 +1111,9 @@ private fun DuplicatesTab(
 ) {
     Column(Modifier.fillMaxSize().padding(14.dp)) {
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().border(1.dp, BorderBlue, RoundedCornerShape(14.dp))
+            colors = CardDefaults.cardColors(containerColor = GlassWhite),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, BorderBlue, RoundedCornerShape(16.dp))
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text(
@@ -970,15 +1142,17 @@ private fun DuplicatesTab(
         Spacer(Modifier.height(10.dp))
         if (dupGroups.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Run Smart Scan from Overview to detect exact & similar photos/files.", color = Color.Gray)
+                Surface(color = GlassWhite, shape = RoundedCornerShape(14.dp)) {
+                    Text("Run Smart Scan from Overview to detect exact & similar photos/files.", color = Color(0xFF475569), modifier = Modifier.padding(16.dp))
+                }
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
                 items(dupGroups, key = { it.id }) { grp ->
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, BorderBlue, RoundedCornerShape(14.dp))
+                        colors = CardDefaults.cardColors(containerColor = GlassWhite),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, BorderBlue, RoundedCornerShape(16.dp))
                     ) {
                         Column(Modifier.padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1063,9 +1237,9 @@ private fun FileRowCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFFF8FAFC))
-            .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.94f))
+            .border(1.dp, Color(0xFFDCE6F5), RoundedCornerShape(12.dp))
             .clickable { onPreview() }
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1095,6 +1269,11 @@ private fun FileRowCard(
             }
         }
     }
+}
+
+private fun isSocialOrScreenshot(item: PhoneItem): Boolean {
+    val combined = "${item.name} ${item.relPath}".lowercase()
+    return listOf("whatsapp", "wa0", "screenshot", "telegram", "instagram", "facebook").any { it in combined }
 }
 
 private suspend fun checkLatestRelease(currentBuild: Int): UpdateInfo? = withContext(Dispatchers.IO) {
@@ -1192,18 +1371,30 @@ private suspend fun scanMediaStore(context: Context): List<PhoneItem> = withCont
         MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Videos",
         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "Audio"
     )
-    for ((uri, cat) in collections) {
-        val proj = arrayOf(
+    val relColName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH else null
+    val baseProj = if (relColName != null) {
+        arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            relColName
+        )
+    } else {
+        arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.SIZE,
             MediaStore.MediaColumns.DATE_MODIFIED
         )
-        context.contentResolver.query(uri, proj, null, null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
+    }
+    for ((uri, cat) in collections) {
+        context.contentResolver.query(uri, baseProj, null, null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
             val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
             val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
             val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
             val modCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            val relCol = if (relColName != null) c.getColumnIndex(relColName) else -1
             while (c.moveToNext()) {
                 val itemUri = ContentUris.withAppendedId(uri, c.getLong(idCol))
                 val key = itemUri.toString()
@@ -1214,7 +1405,8 @@ private suspend fun scanMediaStore(context: Context): List<PhoneItem> = withCont
                             name = c.getString(nameCol) ?: "file",
                             category = cat,
                             sizeBytes = c.getLong(sizeCol),
-                            modifiedSec = c.getLong(modCol)
+                            modifiedSec = c.getLong(modCol),
+                            relPath = if (relCol >= 0) (c.getString(relCol) ?: "") else ""
                         )
                     )
                 }
@@ -1223,17 +1415,12 @@ private suspend fun scanMediaStore(context: Context): List<PhoneItem> = withCont
     }
     try {
         val filesUri = MediaStore.Files.getContentUri("external")
-        val proj = arrayOf(
-            MediaStore.MediaColumns._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.DATE_MODIFIED
-        )
-        context.contentResolver.query(filesUri, proj, "${MediaStore.MediaColumns.SIZE} > 0", null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
+        context.contentResolver.query(filesUri, baseProj, "${MediaStore.MediaColumns.SIZE} > 0", null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
             val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
             val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
             val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
             val modCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            val relCol = if (relColName != null) c.getColumnIndex(relColName) else -1
             var count = 0
             while (c.moveToNext() && count < 1500) {
                 val name = c.getString(nameCol) ?: continue
@@ -1241,7 +1428,16 @@ private suspend fun scanMediaStore(context: Context): List<PhoneItem> = withCont
                 if (cat == "APKs" || cat == "Files & Docs") {
                     val itemUri = ContentUris.withAppendedId(filesUri, c.getLong(idCol))
                     if (seen.add(itemUri.toString())) {
-                        out.add(PhoneItem(itemUri, name, cat, c.getLong(sizeCol), c.getLong(modCol)))
+                        out.add(
+                            PhoneItem(
+                                uri = itemUri,
+                                name = name,
+                                category = cat,
+                                sizeBytes = c.getLong(sizeCol),
+                                modifiedSec = c.getLong(modCol),
+                                relPath = if (relCol >= 0) (c.getString(relCol) ?: "") else ""
+                            )
+                        )
                         count++
                     }
                 }
