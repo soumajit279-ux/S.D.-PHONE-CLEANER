@@ -3,25 +3,35 @@ package com.sd.phonecleaner
 import android.Manifest
 import android.app.Activity
 import android.content.ContentUris
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.util.Size
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,6 +74,8 @@ fun SDPhoneCleanerScreen() {
     var dupGroups by remember { mutableStateOf<List<List<PhoneItem>>>(emptyList()) }
     var selectedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var activeTab by remember { mutableStateOf(0) } // 0=All, 1=Duplicates
+    var categoryFilter by remember { mutableStateOf("All") }
+    var previewItem by remember { mutableStateOf<PhoneItem?>(null) }
     var showPermissionDialog by remember { mutableStateOf(false) }
     var permissionChecked by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
@@ -99,7 +111,7 @@ fun SDPhoneCleanerScreen() {
                     walk(root)
                     out
                 }
-                itemsList = scanned
+                itemsList = scanned.sortedByDescending { it.sizeBytes }
                 dupGroups = findDuplicates(context, scanned)
                 scanning = false
             }
@@ -112,10 +124,21 @@ fun SDPhoneCleanerScreen() {
         scope.launch {
             scanning = true
             val media = scanMediaStore(context)
-            itemsList = media
+            itemsList = media.sortedByDescending { it.sizeBytes }
             dupGroups = findDuplicates(context, media)
             scanning = false
         }
+    }
+
+    val totalBytes = remember(itemsList) { itemsList.sumOf { it.sizeBytes } }
+    val photosCount = remember(itemsList) { itemsList.count { it.category == "Photos" } }
+    val videosCount = remember(itemsList) { itemsList.count { it.category == "Videos" } }
+    val apksCount = remember(itemsList) { itemsList.count { it.category == "APKs" } }
+    val audioCount = remember(itemsList) { itemsList.count { it.category == "Audio" } }
+    val filesCount = remember(itemsList) { itemsList.count { it.category == "Files & Docs" } }
+
+    val filteredItems = remember(itemsList, categoryFilter) {
+        if (categoryFilter == "All") itemsList else itemsList.filter { it.category == categoryFilter }
     }
 
     Scaffold(
@@ -142,8 +165,19 @@ fun SDPhoneCleanerScreen() {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Text("Scan Phone Storage (Photos, Videos, APKs, Files)", fontWeight = FontWeight.Bold, color = DeepBlue)
-                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Total Scanned: ${formatBytes(totalBytes)} (${itemsList.size} files)",
+                        fontWeight = FontWeight.Bold,
+                        color = DeepBlue,
+                        fontSize = 15.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Photos: $photosCount  •  Videos: $videosCount  •  APKs: $apksCount  •  Audio: $audioCount  •  Files: $filesCount",
+                        fontSize = 12.sp,
+                        color = Color(0xFF475569)
+                    )
+                    Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
@@ -162,7 +196,7 @@ fun SDPhoneCleanerScreen() {
                         ) { Text("Scan Media") }
 
                         OutlinedButton(onClick = { folderPicker.launch(null) }) {
-                            Text("Pick Downloads/APKs Folder", color = DeepBlue)
+                            Text("Pick Downloads / APKs", color = DeepBlue)
                         }
                     }
                     if (scanning) {
@@ -174,9 +208,21 @@ fun SDPhoneCleanerScreen() {
 
             Spacer(Modifier.height(10.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = activeTab == 0, onClick = { activeTab = 0 }, label = { Text("All Data (${itemsList.size})") })
-                FilterChip(selected = activeTab == 1, onClick = { activeTab = 1 }, label = { Text("Duplicates (${dupGroups.size})") })
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = activeTab == 0,
+                    onClick = { activeTab = 0 },
+                    label = { Text("All Data (${itemsList.size})") }
+                )
+                FilterChip(
+                    selected = activeTab == 1,
+                    onClick = { activeTab = 1 },
+                    label = { Text("Duplicates (${dupGroups.size})") }
+                )
                 Spacer(Modifier.weight(1f))
                 if (selectedUris.isNotEmpty()) {
                     Button(
@@ -189,24 +235,53 @@ fun SDPhoneCleanerScreen() {
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            if (activeTab == 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("All", "Photos", "Videos", "APKs", "Audio", "Files & Docs").forEach { cat ->
+                        FilterChip(
+                            selected = categoryFilter == cat,
+                            onClick = { categoryFilter = cat },
+                            label = { Text(cat, fontSize = 12.sp) }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
 
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (activeTab == 0) {
-                    items(itemsList) { item ->
-                        FileRowCard(item, item.uri in selectedUris) { checked ->
-                            selectedUris = if (checked) selectedUris + item.uri else selectedUris - item.uri
-                        }
+                    items(filteredItems, key = { it.uri.toString() }) { item ->
+                        FileRowCard(
+                            item = item,
+                            checked = item.uri in selectedUris,
+                            onPreview = { previewItem = item },
+                            onToggle = { checked ->
+                                selectedUris = if (checked) selectedUris + item.uri else selectedUris - item.uri
+                            }
+                        )
                     }
                 } else {
                     items(dupGroups) { grp ->
                         Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
                             Column(Modifier.padding(10.dp)) {
-                                Text("Duplicate Group (${grp.size} copies)", fontWeight = FontWeight.Bold, color = DeepBlue)
+                                Text("Duplicate Group (${grp.size} copies • ${formatBytes(grp.first().sizeBytes)} each)", fontWeight = FontWeight.Bold, color = DeepBlue)
+                                Spacer(Modifier.height(6.dp))
                                 grp.forEach { item ->
-                                    FileRowCard(item, item.uri in selectedUris) { checked ->
-                                        selectedUris = if (checked) selectedUris + item.uri else selectedUris - item.uri
-                                    }
+                                    FileRowCard(
+                                        item = item,
+                                        checked = item.uri in selectedUris,
+                                        onPreview = { previewItem = item },
+                                        onToggle = { checked ->
+                                            selectedUris = if (checked) selectedUris + item.uri else selectedUris - item.uri
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -214,6 +289,33 @@ fun SDPhoneCleanerScreen() {
                 }
             }
         }
+    }
+
+    previewItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { previewItem = null },
+            title = { Text(item.name, fontWeight = FontWeight.Bold, color = DeepBlue, maxLines = 2) },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    if (item.category == "Photos" || item.category == "Videos") {
+                        ThumbnailPreview(
+                            uri = item.uri,
+                            sizePx = 512,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Text("Category: ${item.category}", fontSize = 13.sp)
+                    Text("Size: ${formatBytes(item.sizeBytes)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { previewItem = null }) { Text("Close") }
+            }
+        )
     }
 
     if (showPermissionDialog) {
@@ -287,15 +389,68 @@ fun SDPhoneCleanerScreen() {
 }
 
 @Composable
-private fun FileRowCard(item: PhoneItem, checked: Boolean, onToggle: (Boolean) -> Unit) {
+private fun ThumbnailPreview(uri: Uri, sizePx: Int, modifier: Modifier) {
+    val context = LocalContext.current
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uri) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null).asImageBitmap()
+                } else {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val opts = BitmapFactory.Options().apply { inSampleSize = 6 }
+                        BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap!!,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    } else {
+        Box(
+            modifier = modifier.background(SoftBlue),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("IMG", color = DeepBlue, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun FileRowCard(
+    item: PhoneItem,
+    checked: Boolean,
+    onPreview: () -> Unit,
+    onToggle: (Boolean) -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color.White, RoundedCornerShape(10.dp))
+            .clickable { onPreview() }
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(checked = checked, onCheckedChange = onToggle)
+        if (item.category == "Photos" || item.category == "Videos") {
+            ThumbnailPreview(
+                uri = item.uri,
+                sizePx = 128,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+            )
+            Spacer(Modifier.width(10.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(item.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text("${item.category} • ${formatBytes(item.sizeBytes)}", fontSize = 12.sp, color = Color.Gray)
@@ -319,7 +474,9 @@ private fun formatBytes(b: Long): String {
     val kb = b / 1024.0
     if (kb < 1024) return "%.1f KB".format(kb)
     val mb = kb / 1024.0
-    return "%.2f MB".format(mb)
+    if (mb < 1024) return "%.2f MB".format(mb)
+    val gb = mb / 1024.0
+    return "%.2f GB".format(gb)
 }
 
 private suspend fun scanMediaStore(context: android.content.Context): List<PhoneItem> = withContext(Dispatchers.IO) {
