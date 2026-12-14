@@ -13,13 +13,27 @@ from core.models import BackendType, DeleteResult, DeviceTarget, FileItem
 
 
 SKIP_DIRS = {
-    "$Recycle.Bin",
-    "System Volume Information",
-    "Windows",
-    "$WINDOWS.~BT",
-    "Recovery",
+    "$recycle.bin",
+    "system volume information",
+    "windows",
+    "windows.old",
+    "$windows.~bt",
+    "$winreagent",
+    "recovery",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "appdata",
+    "node_modules",
+    ".venv",
+    "venv",
+    ".gradle",
+    ".npm",
+    ".cache",
     ".git",
     "__pycache__",
+    "msocache",
+    "perflogs",
 }
 
 
@@ -28,6 +42,27 @@ class LocalStorageBackend(StorageBackend):
 
     def discover_targets(self) -> list[DeviceTarget]:
         targets: list[DeviceTarget] = []
+        # Add User Home personal folder first so default scan is fast & safe
+        home_dir = str(Path.home())
+        if os.path.isdir(home_dir):
+            try:
+                usage = psutil.disk_usage(home_dir)
+                targets.append(
+                    DeviceTarget(
+                        id=f"local:{home_dir}",
+                        name="My Personal Folders (Downloads, Photos, Videos)",
+                        backend_type=BackendType.LOCAL,
+                        root_path=home_dir,
+                        subtitle=f"Fast Safe Scan • {home_dir}",
+                        total_bytes=usage.total,
+                        free_bytes=usage.free,
+                    )
+                )
+            except OSError:
+                pass
+
+        removable_targets: list[DeviceTarget] = []
+        disk_targets: list[DeviceTarget] = []
         try:
             for part in psutil.disk_partitions(all=False):
                 opts_lower = (part.opts or "").lower()
@@ -41,24 +76,34 @@ class LocalStorageBackend(StorageBackend):
                 if is_removable:
                     label = f"Removable Drive ({mount.rstrip('\\')})"
                     subtitle = f"SD Card / USB Storage • {part.fstype or 'Storage'}"
+                    removable_targets.append(
+                        DeviceTarget(
+                            id=f"local:{mount}",
+                            name=label,
+                            backend_type=BackendType.LOCAL,
+                            root_path=mount,
+                            subtitle=subtitle,
+                            total_bytes=usage.total,
+                            free_bytes=usage.free,
+                        )
+                    )
                 else:
                     label = f"PC Drive ({mount.rstrip('\\')})"
-                    subtitle = f"Local Disk ({part.fstype or 'NTFS'}) • Choose subfolder recommended"
-
-                targets.append(
-                    DeviceTarget(
-                        id=f"local:{mount}",
-                        name=label,
-                        backend_type=BackendType.LOCAL,
-                        root_path=mount,
-                        subtitle=subtitle,
-                        total_bytes=usage.total,
-                        free_bytes=usage.free,
+                    subtitle = f"Local Disk ({part.fstype or 'NTFS'}) • Skips OS/AppData"
+                    disk_targets.append(
+                        DeviceTarget(
+                            id=f"local:{mount}",
+                            name=label,
+                            backend_type=BackendType.LOCAL,
+                            root_path=mount,
+                            subtitle=subtitle,
+                            total_bytes=usage.total,
+                            free_bytes=usage.free,
+                        )
                     )
-                )
         except Exception:
             pass
-        return targets
+        return removable_targets + targets + disk_targets
 
     @staticmethod
     def create_folder_target(folder_path: str, name: str | None = None) -> DeviceTarget:
@@ -110,7 +155,7 @@ class LocalStorageBackend(StorageBackend):
                             break
                         try:
                             if entry.is_dir(follow_symlinks=False):
-                                if entry.name in SKIP_DIRS:
+                                if entry.name.lower() in SKIP_DIRS:
                                     continue
                                 stack.append(entry.path)
                             elif entry.is_file(follow_symlinks=False):

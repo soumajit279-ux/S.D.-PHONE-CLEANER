@@ -177,8 +177,8 @@ class CleanerEngine:
                         if cancel_check and cancel_check():
                             break
                         processed += 1
-                        if progress_cb and processed % 10 == 0:
-                            progress_cb(f"Checking duplicate hash: {it.name}", processed, max(1, total_candidates))
+                        if progress_cb and (processed == 1 or processed % 5 == 0 or processed == total_candidates):
+                            progress_cb(f"Checking duplicate hash ({processed}/{total_candidates}): {it.name}", processed, max(1, total_candidates))
                         local_copy = backend.ensure_local_copy(it, self.cache_dir)
                         if not local_copy:
                             continue
@@ -220,18 +220,20 @@ class CleanerEngine:
         if detect_similar_photos and not (cancel_check and cancel_check()):
             photo_items = [
                 f for f in files
-                if f.category == FileCategory.PHOTOS and f.path not in exact_photo_paths
+                if f.category == FileCategory.PHOTOS and f.size_bytes >= 4096 and f.path not in exact_photo_paths
             ]
-            # For MTP/ADB, avoid downloading huge batches automatically unless local or <= 150 photos
+            # Keep scan responsive on huge drives
             if not isinstance(backend, LocalStorageBackend) and len(photo_items) > 150:
                 photo_items = photo_items[:150]
+            elif len(photo_items) > 1200:
+                photo_items = sorted(photo_items, key=lambda x: x.size_bytes, reverse=True)[:1200]
 
             hashed_photos: list[FileItem] = []
             for idx, p in enumerate(photo_items, start=1):
                 if cancel_check and cancel_check():
                     break
-                if progress_cb and idx % 15 == 0:
-                    progress_cb(f"Analyzing photo similarity: {p.name}", idx, len(photo_items))
+                if progress_cb and (idx == 1 or idx % 5 == 0 or idx == len(photo_items)):
+                    progress_cb(f"Analyzing photo similarity ({idx}/{len(photo_items)}): {p.name}", idx, len(photo_items))
                 local_copy = backend.ensure_local_copy(p, self.cache_dir)
                 if not local_copy:
                     continue
