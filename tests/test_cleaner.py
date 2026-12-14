@@ -1,0 +1,121 @@
+"""Automated tests for S.D.PHONE CLEANER engine, permission gate, web portal, and PyQt6 UI."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from fastapi.testclient import TestClient
+from PyQt6.QtWidgets import QApplication
+
+from core.classifier import classify_extension, format_bytes
+from core.cleaner_engine import CleanerEngine
+from core.demo_generator import create_demo_phone_storage
+from core.models import FileCategory
+from core.web_portal import build_portal_app
+from ui.main_window import MainWindow
+from ui.theme import BLUE_WHITE_QSS
+from ui.widgets import PermissionDialog
+
+_APP = QApplication.instance() or QApplication([])
+_APP.setStyleSheet(BLUE_WHITE_QSS)
+
+
+class TestSDPhoneCleaner(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.demo_root = create_demo_phone_storage(Path(self.tmp.name) / "phone")
+        self.engine = CleanerEngine(cache_dir=str(Path(self.tmp.name) / "cache"))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_classifier_and_formatting(self) -> None:
+        self.assertEqual(classify_extension("photo.HEIC")[0], FileCategory.PHOTOS)
+        self.assertEqual(classify_extension("clip.MP4")[0], FileCategory.VIDEOS)
+        self.assertEqual(classify_extension("app.apk")[0], FileCategory.APKS)
+        self.assertEqual(classify_extension("song.mp3")[0], FileCategory.AUDIO)
+        self.assertEqual(classify_extension("report.pdf")[0], FileCategory.FILES)
+        self.assertEqual(format_bytes(1024), "1.00 KB")
+
+    def test_scan_and_duplicate_detection(self) -> None:
+        target = self.engine.create_folder_target(self.demo_root, name="Test Phone")
+        res = self.engine.scan_target(target, detect_similar_photos=True)
+
+        # Verify all 5 categories populated
+        self.assertGreaterEqual(res.category_stats[FileCategory.PHOTOS].count, 5)
+        self.assertGreaterEqual(res.category_stats[FileCategory.VIDEOS].count, 3)
+        self.assertGreaterEqual(res.category_stats[FileCategory.APKS].count, 3)
+        self.assertGreaterEqual(res.category_stats[FileCategory.AUDIO].count, 1)
+        self.assertGreaterEqual(res.category_stats[FileCategory.FILES].count, 3)
+
+        # Exact + similar photo duplicate groups detected
+        match_types = {g.match_type for g in res.duplicate_photos}
+        self.assertIn("Exact Match", match_types)
+        self.assertIn("Similar Photo", match_types)
+
+        # Duplicate files (video, apk, pdf) detected
+        dup_cats = {g.category for g in res.duplicate_files}
+        self.assertIn(FileCategory.VIDEOS, dup_cats)
+        self.assertIn(FileCategory.APKS, dup_cats)
+        self.assertIn(FileCategory.FILES, dup_cats)
+
+    def test_mandatory_permission_gate_blocks_unconfirmed_delete(self) -> None:
+        target = self.engine.create_folder_target(self.demo_root, name="Test Phone")
+        res = self.engine.scan_target(target, detect_similar_photos=False)
+        sample_file = res.files[0]
+
+        with self.assertRaises(PermissionError):
+            self.engine.delete_files([sample_file], user_confirmed=False)
+        self.assertTrue(os.path.exists(sample_file.path))
+
+        # Now grant explicit permission
+        del_res = self.engine.delete_files([sample_file], user_confirmed=True, use_recycle_bin=False)
+        self.assertEqual(len(del_res.deleted_paths), 1)
+        self.assertFalse(os.path.exists(sample_file.path))
+        self.assertEqual(len(self.engine.permission_log), 1)
+
+    def test_permission_dialog_requires_checkbox(self) -> None:
+        target = self.engine.create_folder_target(self.demo_root, name="Test Phone")
+        res = self.engine.scan_target(target, detect_similar_photos=False)
+        dlg = PermissionDialog(res.files[:2])
+        self.assertFalse(dlg.btn_confirm.isEnabled())
+        dlg.chk_permission.setChecked(True)
+        self.assertTrue(dlg.btn_confirm.isEnabled())
+        dlg.close()
+
+    def test_main_window_scan_populate(self) -> None:
+        target = self.engine.create_folder_target(self.demo_root, name="Test Phone")
+        res = self.engine.scan_target(target, detect_similar_photos=True)
+        win = MainWindow(engine=self.engine)
+        win._on_scan_finished(res)
+        self.assertGreater(win.table_files.rowCount(), 0)
+        self.assertGreater(len(win.dup_photo_cards), 0)
+        self.assertGreater(len(win.dup_file_cards), 0)
+        win.close()
+
+    def test_web_portal_routes(self) -> None:
+        client = TestClient(build_portal_app())
+        r_home = client.get("/")
+        self.assertEqual(r_home.status_code, 200)
+        self.assertIn("S.D.PHONE CLEANER", r_home.text)
+
+        r_manifest = client.get("/manifest.json")
+        self.assertEqual(r_manifest.status_code, 200)
+        self.assertEqual(r_manifest.json()["name"], "S.D.PHONE CLEANER")
+
+        r_qr = client.get("/qr.png")
+        self.assertEqual(r_qr.status_code, 200)
+        self.assertEqual(r_qr.headers["content-type"], "image/png")
+
+        r_zip = client.get("/download/windows")
+        self.assertEqual(r_zip.status_code, 200)
+        self.assertEqual(r_zip.headers["content-type"], "application/zip")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,0 +1,963 @@
+"""Main Windows 11 Blue & White UI for S.D.PHONE CLEANER."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Callable
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.classifier import format_bytes, format_timestamp
+from core.cleaner_engine import CleanerEngine
+from core.demo_generator import create_demo_phone_storage
+from core.models import DeleteResult, DeviceTarget, FileCategory, FileItem, ScanResult
+from core.web_portal import PortalServerThread, create_windows_zip_bytes, make_qr_png_bytes
+from ui.widgets import (
+    CATEGORY_COLORS,
+    DuplicateGroupCard,
+    PermissionDialog,
+    PhonePortalDialog,
+    StatCard,
+    StorageBreakdownBar,
+)
+
+
+class ScanWorker(QThread):
+    progress = pyqtSignal(str, int, int)
+    finished_scan = pyqtSignal(object)
+    failed_scan = pyqtSignal(str)
+
+    def __init__(self, engine: CleanerEngine, target: DeviceTarget) -> None:
+        super().__init__()
+        self.engine = engine
+        self.target = target
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self) -> None:
+        try:
+            result = self.engine.scan_target(
+                target=self.target,
+                detect_similar_photos=True,
+                progress_cb=lambda msg, cur, tot: self.progress.emit(msg, cur, tot),
+                cancel_check=lambda: self._cancelled,
+            )
+            self.finished_scan.emit(result)
+        except Exception as exc:
+            self.failed_scan.emit(str(exc))
+
+
+class DeleteWorker(QThread):
+    progress = pyqtSignal(str, int, int)
+    finished_delete = pyqtSignal(object)
+    failed_delete = pyqtSignal(str)
+
+    def __init__(
+        self,
+        engine: CleanerEngine,
+        items: list[FileItem],
+        user_confirmed: bool,
+        use_recycle_bin: bool,
+    ) -> None:
+        super().__init__()
+        self.engine = engine
+        self.items = items
+        self.user_confirmed = user_confirmed
+        self.use_recycle_bin = use_recycle_bin
+
+    def run(self) -> None:
+        try:
+            res = self.engine.delete_files(
+                items=self.items,
+                user_confirmed=self.user_confirmed,
+                use_recycle_bin=self.use_recycle_bin,
+                progress_cb=lambda msg, cur, tot: self.progress.emit(msg, cur, tot),
+            )
+            self.finished_delete.emit(res)
+        except Exception as exc:
+            self.failed_delete.emit(str(exc))
+
+
+class MainWindow(QMainWindow):
+    """Main window for S.D.PHONE CLEANER."""
+
+    def __init__(self, engine: CleanerEngine | None = None, icon_path: str | None = None) -> None:
+        super().__init__()
+        self.engine = engine or CleanerEngine()
+        self.portal = PortalServerThread()
+        self.targets: list[DeviceTarget] = []
+        self.current_scan: ScanResult | None = None
+        self.scan_worker: ScanWorker | None = None
+        self.delete_worker: DeleteWorker | None = None
+
+        self.active_category_filter: FileCategory | None = None
+        self.filtered_table_items: list[FileItem] = []
+        self.dup_photo_cards: list[DuplicateGroupCard] = []
+        self.dup_file_cards: list[DuplicateGroupCard] = []
+
+        self.setWindowTitle("S.D.PHONE CLEANER — Phone & Windows 11 Storage Cleaner")
+        self.resize(1240, 780)
+        self.setMinimumSize(980, 650)
+        if icon_path and os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
+
+        self._build_ui(icon_path)
+        self.refresh_devices()
+
+    def _build_ui(self, icon_path: str | None) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        root_lay = QHBoxLayout(central)
+        root_lay.setContentsMargins(0, 0, 0, 0)
+        root_lay.setSpacing(0)
+
+        # --- LEFT SIDEBAR ---
+        sidebar = QWidget()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(245)
+        side_lay = QVBoxLayout(sidebar)
+        side_lay.setContentsMargins(16, 20, 16, 16)
+        side_lay.setSpacing(8)
+
+        brand_row = QHBoxLayout()
+        logo_lbl = QLabel()
+        logo_lbl.setFixedSize(40, 40)
+        if icon_path and os.path.exists(icon_path):
+            pix = QPixmap(icon_path)
+            if not pix.isNull():
+                logo_lbl.setPixmap(pix.scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(1)
+        lbl_brand = QLabel("S.D.PHONE CLEANER")
+        lbl_brand.setObjectName("BrandTitle")
+        lbl_sub = QLabel("Windows 11 • Android Safe")
+        lbl_sub.setObjectName("BrandSub")
+        brand_text.addWidget(lbl_brand)
+        brand_text.addWidget(lbl_sub)
+        brand_row.addWidget(logo_lbl)
+        brand_row.addLayout(brand_text)
+        side_lay.addLayout(brand_row)
+        side_lay.addSpacing(14)
+
+        self.nav_buttons: list[QPushButton] = []
+        nav_specs = [
+            ("🏠  Dashboard", 0),
+            ("📁  All Storage Data", 1),
+            ("🖼️  Duplicate Photos", 2),
+            ("📑  Duplicate Files", 3),
+            ("🛡️  Safety && Android Link", 4),
+        ]
+        for label, page_idx in nav_specs:
+            btn = QPushButton(label)
+            btn.setObjectName("NavBtn")
+            btn.setProperty("active", page_idx == 0)
+            btn.clicked.connect(lambda _, idx=page_idx: self.switch_page(idx))
+            side_lay.addWidget(btn)
+            self.nav_buttons.append(btn)
+
+        side_lay.addStretch()
+
+        trust_box = QFrame()
+        trust_box.setObjectName("BlueBanner")
+        tb_lay = QVBoxLayout(trust_box)
+        tb_lay.setContentsMargins(12, 10, 12, 10)
+        tb_title = QLabel("🛡️ Security Verified")
+        tb_title.setStyleSheet("color: #0B57D0; font-weight: 800; font-size: 12px;")
+        tb_desc = QLabel(
+            "Uses native Windows MTP & browser PWA—no shady APK, never blocked by Play Protect. Always asks permission before deleting."
+        )
+        tb_desc.setWordWrap(True)
+        tb_desc.setStyleSheet("color: #1E3A8A; font-size: 11px;")
+        tb_lay.addWidget(tb_title)
+        tb_lay.addWidget(tb_desc)
+        side_lay.addWidget(trust_box)
+
+        root_lay.addWidget(sidebar)
+
+        # --- RIGHT CONTENT AREA ---
+        right_col = QVBoxLayout()
+        right_col.setContentsMargins(0, 0, 0, 0)
+        right_col.setSpacing(0)
+
+        # Top Bar
+        top_bar = QFrame()
+        top_bar.setObjectName("TopBar")
+        top_lay = QVBoxLayout(top_bar)
+        top_lay.setContentsMargins(20, 14, 20, 12)
+        top_lay.setSpacing(8)
+
+        controls_row = QHBoxLayout()
+        controls_row.setSpacing(8)
+
+        lbl_dev = QLabel("Device:")
+        lbl_dev.setStyleSheet("font-weight: 700; color: #334155;")
+        self.combo_devices = QComboBox()
+        self.combo_devices.setMinimumWidth(180)
+        self.combo_devices.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.combo_devices.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_devices.setMinimumContentsLength(10)
+
+        self.btn_refresh = QPushButton("↻ Refresh")
+        self.btn_refresh.setObjectName("SecondaryBtn")
+        self.btn_refresh.clicked.connect(self.refresh_devices)
+
+        self.btn_browse = QPushButton("📂 Pick Folder")
+        self.btn_browse.setObjectName("SecondaryBtn")
+        self.btn_browse.clicked.connect(self.pick_custom_folder)
+
+        self.btn_demo = QPushButton("📱 Sample Phone")
+        self.btn_demo.setObjectName("SecondaryBtn")
+        self.btn_demo.clicked.connect(self.load_demo_phone)
+
+        self.btn_scan = QPushButton("🔍 Scan Storage")
+        self.btn_scan.setObjectName("PrimaryBtn")
+        self.btn_scan.clicked.connect(self.start_scan)
+
+        self.btn_stop = QPushButton("Stop")
+        self.btn_stop.setObjectName("SecondaryBtn")
+        self.btn_stop.setVisible(False)
+        self.btn_stop.clicked.connect(self.cancel_scan)
+
+        self.btn_portal = QPushButton("📲 Phone && Download")
+        self.btn_portal.setObjectName("SecondaryBtn")
+        self.btn_portal.clicked.connect(self.open_portal_dialog)
+
+        controls_row.addWidget(lbl_dev)
+        controls_row.addWidget(self.combo_devices, 1)
+        controls_row.addWidget(self.btn_refresh)
+        controls_row.addWidget(self.btn_browse)
+        controls_row.addWidget(self.btn_demo)
+        controls_row.addWidget(self.btn_scan)
+        controls_row.addWidget(self.btn_stop)
+        controls_row.addWidget(self.btn_portal)
+        top_lay.addLayout(controls_row)
+
+        status_row = QHBoxLayout()
+        self.lbl_status = QLabel("Ready — Connect your phone via USB File Transfer (MTP) or choose a folder, then click Scan Storage.")
+        self.lbl_status.setObjectName("MutedText")
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setMaximumWidth(260)
+        self.progress_bar.setVisible(False)
+        status_row.addWidget(self.lbl_status, 1)
+        status_row.addWidget(self.progress_bar)
+        top_lay.addLayout(status_row)
+
+        right_col.addWidget(top_bar)
+
+        # Stacked Pages
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_dashboard_page())
+        self.stack.addWidget(self._build_all_data_page())
+        self.stack.addWidget(self._build_dup_photos_page())
+        self.stack.addWidget(self._build_dup_files_page())
+        self.stack.addWidget(self._build_safety_page())
+        right_col.addWidget(self.stack, 1)
+
+        root_lay.addLayout(right_col, 1)
+
+    # ---------------- PAGE BUILDERS ----------------
+    def _build_dashboard_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(14)
+
+        title = QLabel("Device Storage Overview")
+        title.setObjectName("SectionTitle")
+        lay.addWidget(title)
+
+        # Summary card + bar
+        summary_card = QFrame()
+        summary_card.setObjectName("Card")
+        s_lay = QVBoxLayout(summary_card)
+        s_lay.setContentsMargins(18, 16, 18, 16)
+        s_lay.setSpacing(10)
+
+        top_s = QHBoxLayout()
+        self.lbl_dash_device = QLabel("No scan completed yet")
+        self.lbl_dash_device.setStyleSheet("font-size: 16px; font-weight: 700; color: #0B57D0;")
+        self.lbl_dash_reclaim = QLabel("Reclaimable Duplicates: 0 B")
+        self.lbl_dash_reclaim.setStyleSheet(
+            "background: #E8F0FE; color: #0B57D0; padding: 6px 12px; border-radius: 10px; font-weight: 700;"
+        )
+        top_s.addWidget(self.lbl_dash_device)
+        top_s.addStretch()
+        top_s.addWidget(self.lbl_dash_reclaim)
+        s_lay.addLayout(top_s)
+
+        self.breakdown_bar = StorageBreakdownBar()
+        s_lay.addWidget(self.breakdown_bar)
+
+        legend_row = QHBoxLayout()
+        for cat in FileCategory:
+            lbl = QLabel(f"● {cat.value}")
+            lbl.setStyleSheet(f"color: {CATEGORY_COLORS[cat]}; font-weight: 600; font-size: 12px;")
+            legend_row.addWidget(lbl)
+        legend_row.addStretch()
+        s_lay.addLayout(legend_row)
+        lay.addWidget(summary_card)
+
+        # Category Cards Grid
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        self.cat_cards: dict[FileCategory, StatCard] = {}
+        positions = [
+            (FileCategory.PHOTOS, "📷  Photos", 0, 0),
+            (FileCategory.VIDEOS, "🎬  Videos", 0, 1),
+            (FileCategory.APKS, "📦  APKs (App Installers)", 0, 2),
+            (FileCategory.AUDIO, "🎵  Audio & Music", 1, 0),
+            (FileCategory.FILES, "📄  Files & Documents", 1, 1),
+        ]
+        for cat, label_txt, r, c in positions:
+            card = StatCard(label_txt, "0 B", "0 files", accent=CATEGORY_COLORS[cat])
+            self.cat_cards[cat] = card
+            grid.addWidget(card, r, c)
+
+        self.card_dups_summary = StatCard("♻️  Duplicates Found", "0 B", "0 duplicate groups", accent="#DC2626")
+        grid.addWidget(self.card_dups_summary, 1, 2)
+        lay.addLayout(grid)
+
+        # Quick Action Cards
+        action_card = QFrame()
+        action_card.setObjectName("Card")
+        ac_lay = QHBoxLayout(action_card)
+        ac_lay.setContentsMargins(18, 14, 18, 14)
+        ac_info = QVBoxLayout()
+        ac_t = QLabel("Quick Actions (Always Asks Permission First)")
+        ac_t.setStyleSheet("font-weight: 700; font-size: 14px; color: #0F172A;")
+        ac_d = QLabel("Inspect Photos, Videos, APKs, Documents or review detected Duplicate Photos & Files before granting permission to clean.")
+        ac_d.setWordWrap(True)
+        ac_d.setObjectName("MutedText")
+        ac_info.addWidget(ac_t)
+        ac_info.addWidget(ac_d)
+        ac_lay.addLayout(ac_info, 1)
+
+        btn_go_all = QPushButton("Browse All Data")
+        btn_go_all.setObjectName("SecondaryBtn")
+        btn_go_all.clicked.connect(lambda: self.switch_page(1))
+        btn_go_photos = QPushButton("Review Duplicate Photos")
+        btn_go_photos.setObjectName("PrimaryBtn")
+        btn_go_photos.clicked.connect(lambda: self.switch_page(2))
+        btn_go_files = QPushButton("Review Duplicate Files")
+        btn_go_files.setObjectName("SecondaryBtn")
+        btn_go_files.clicked.connect(lambda: self.switch_page(3))
+
+        ac_lay.addWidget(btn_go_all)
+        ac_lay.addWidget(btn_go_photos)
+        ac_lay.addWidget(btn_go_files)
+        lay.addWidget(action_card)
+
+        lay.addStretch()
+        return page
+
+    def _build_all_data_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        title = QLabel("All Device Storage Data")
+        title.setObjectName("SectionTitle")
+        head.addWidget(title)
+        head.addStretch()
+
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Search filename, .apk, .mp4, folder...")
+        self.search_input.setFixedWidth(280)
+        self.search_input.textChanged.connect(self._refresh_all_data_table)
+        head.addWidget(self.search_input)
+        lay.addLayout(head)
+
+        # Category Filter Chips
+        chips_row = QHBoxLayout()
+        self.filter_chips: dict[FileCategory | None, QPushButton] = {}
+        chip_defs: list[tuple[str, FileCategory | None]] = [
+            ("All Data", None),
+            ("Photos", FileCategory.PHOTOS),
+            ("Videos", FileCategory.VIDEOS),
+            ("APKs", FileCategory.APKS),
+            ("Audio", FileCategory.AUDIO),
+            ("Files && Docs", FileCategory.FILES),
+        ]
+        for text, cat in chip_defs:
+            btn = QPushButton(text)
+            btn.setObjectName("FilterChip")
+            btn.setProperty("active", cat is None)
+            btn.clicked.connect(lambda _, c=cat: self._set_category_filter(c))
+            chips_row.addWidget(btn)
+            self.filter_chips[cat] = btn
+        chips_row.addStretch()
+
+        self.btn_delete_table = QPushButton("🗑️ Delete Selected (0)")
+        self.btn_delete_table.setObjectName("DangerBtn")
+        self.btn_delete_table.setEnabled(False)
+        self.btn_delete_table.clicked.connect(self._delete_from_table)
+        chips_row.addWidget(self.btn_delete_table)
+        lay.addLayout(chips_row)
+
+        # Split Table + Preview Pane
+        split = QHBoxLayout()
+        split.setSpacing(14)
+
+        self.table_files = QTableWidget(0, 5)
+        self.table_files.setHorizontalHeaderLabels(["Select", "File Name", "Category", "Size", "Modified / Path"])
+        self.table_files.verticalHeader().setVisible(False)
+        self.table_files.setAlternatingRowColors(True)
+        self.table_files.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        header = self.table_files.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.table_files.setColumnWidth(1, 240)
+        self.table_files.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table_files.currentCellChanged.connect(self._on_table_row_selected)
+        split.addWidget(self.table_files, 3)
+
+        preview_card = QFrame()
+        preview_card.setObjectName("Card")
+        preview_card.setFixedWidth(280)
+        p_lay = QVBoxLayout(preview_card)
+        p_lay.setContentsMargins(14, 14, 14, 14)
+        p_lay.setSpacing(10)
+        p_title = QLabel("File Preview")
+        p_title.setStyleSheet("font-weight: 700; font-size: 14px; color: #0B57D0;")
+        p_lay.addWidget(p_title)
+
+        self.lbl_preview_img = QLabel("Select any file or photo\nto inspect details")
+        self.lbl_preview_img.setFixedHeight(210)
+        self.lbl_preview_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_preview_img.setStyleSheet(
+            "background: #F8FAFC; border: 1px dashed #CBD5E1; border-radius: 10px; color: #64748B;"
+        )
+        p_lay.addWidget(self.lbl_preview_img)
+
+        self.lbl_preview_meta = QLabel("")
+        self.lbl_preview_meta.setWordWrap(True)
+        self.lbl_preview_meta.setStyleSheet("font-size: 12px; color: #334155;")
+        p_lay.addWidget(self.lbl_preview_meta)
+        p_lay.addStretch()
+
+        split.addWidget(preview_card, 1)
+        lay.addLayout(split, 1)
+        return page
+
+    def _build_dup_photos_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+
+        top = QHBoxLayout()
+        t = QLabel("Duplicate & Similar Photos")
+        t.setObjectName("SectionTitle")
+        top.addWidget(t)
+        top.addStretch()
+
+        btn_auto = QPushButton("Select All Extra Copies")
+        btn_auto.setObjectName("SecondaryBtn")
+        btn_auto.clicked.connect(lambda: self._select_extras_in_cards(self.dup_photo_cards, self._update_dup_photo_btn))
+        self.btn_del_dup_photos = QPushButton("🗑️ Delete Selected Photos (0)")
+        self.btn_del_dup_photos.setObjectName("DangerBtn")
+        self.btn_del_dup_photos.setEnabled(False)
+        self.btn_del_dup_photos.clicked.connect(
+            lambda: self._delete_from_cards(self.dup_photo_cards)
+        )
+        top.addWidget(btn_auto)
+        top.addWidget(self.btn_del_dup_photos)
+        lay.addLayout(top)
+
+        self.lbl_dup_photos_info = QLabel("Run a scan to detect exact duplicate and visually similar photos.")
+        self.lbl_dup_photos_info.setObjectName("MutedText")
+        lay.addWidget(self.lbl_dup_photos_info)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea { background-color: #F4F8FF; border: none; }")
+        scroll.viewport().setStyleSheet("background-color: #F4F8FF;")
+        self.dup_photos_container = QWidget()
+        self.dup_photos_container.setStyleSheet("background-color: #F4F8FF;")
+        self.dup_photos_layout = QVBoxLayout(self.dup_photos_container)
+        self.dup_photos_layout.setSpacing(12)
+        self.dup_photos_layout.addStretch()
+        scroll.setWidget(self.dup_photos_container)
+        lay.addWidget(scroll, 1)
+        return page
+
+    def _build_dup_files_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+
+        top = QHBoxLayout()
+        t = QLabel("Duplicate Files (Videos, APKs, Documents & Audio)")
+        t.setObjectName("SectionTitle")
+        top.addWidget(t)
+        top.addStretch()
+
+        btn_auto = QPushButton("Select All Extra Copies")
+        btn_auto.setObjectName("SecondaryBtn")
+        btn_auto.clicked.connect(lambda: self._select_extras_in_cards(self.dup_file_cards, self._update_dup_file_btn))
+        self.btn_del_dup_files = QPushButton("🗑️ Delete Selected Files (0)")
+        self.btn_del_dup_files.setObjectName("DangerBtn")
+        self.btn_del_dup_files.setEnabled(False)
+        self.btn_del_dup_files.clicked.connect(
+            lambda: self._delete_from_cards(self.dup_file_cards)
+        )
+        top.addWidget(btn_auto)
+        top.addWidget(self.btn_del_dup_files)
+        lay.addLayout(top)
+
+        self.lbl_dup_files_info = QLabel("Run a scan to detect duplicate APKs, videos, PDFs, and downloads.")
+        self.lbl_dup_files_info.setObjectName("MutedText")
+        lay.addWidget(self.lbl_dup_files_info)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea { background-color: #F4F8FF; border: none; }")
+        scroll.viewport().setStyleSheet("background-color: #F4F8FF;")
+        self.dup_files_container = QWidget()
+        self.dup_files_container.setStyleSheet("background-color: #F4F8FF;")
+        self.dup_files_layout = QVBoxLayout(self.dup_files_container)
+        self.dup_files_layout.setSpacing(12)
+        self.dup_files_layout.addStretch()
+        scroll.setWidget(self.dup_files_container)
+        lay.addWidget(scroll, 1)
+        return page
+
+    def _build_safety_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(14)
+
+        t = QLabel("Phone Security Safety, Permission Log & Android Link")
+        t.setObjectName("SectionTitle")
+        lay.addWidget(t)
+
+        sec_card = QFrame()
+        sec_card.setObjectName("Card")
+        sc_lay = QVBoxLayout(sec_card)
+        sc_lay.setContentsMargins(16, 14, 16, 14)
+        sc_lay.setSpacing(8)
+        sc_h = QLabel("Why Phone Security Systems (Play Protect / Realme / MIUI) Do NOT Block S.D.PHONE CLEANER")
+        sc_h.setStyleSheet("font-weight: 700; font-size: 14px; color: #0B57D0;")
+        sc_p = QLabel(
+            "• Zero Sideloaded Risky APKs: On Windows 11, S.D.PHONE CLEANER connects directly via official Windows Portable Device (MTP) or Android USB Debugging—nothing suspicious is pushed to your phone.\n"
+            "• Android Browser / PWA Mode: Click 'Open Android & Download Server' below to get a local link & QR code you can open in Chrome on your phone with zero Play Protect block.\n"
+            "• Official Android Studio Source Included: Folder 'android_app/' uses Google's official MediaStore & Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE) with explicit MediaStore.createDeleteRequest consent.\n"
+            "• Mandatory Permission Gate: Every single file deletion is blocked in code unless you review the exact file list and check 'I grant explicit permission'."
+        )
+        sc_p.setWordWrap(True)
+        sc_p.setStyleSheet("color: #334155; font-size: 13px; line-height: 1.45;")
+        sc_lay.addWidget(sc_h)
+        sc_lay.addWidget(sc_p)
+
+        btn_row = QHBoxLayout()
+        btn_srv = QPushButton("📲 Open Android Link && Windows Download Portal")
+        btn_srv.setObjectName("PrimaryBtn")
+        btn_srv.clicked.connect(self.open_portal_dialog)
+        btn_zip = QPushButton("💾 Save Windows 11 Software (.zip)")
+        btn_zip.setObjectName("SecondaryBtn")
+        btn_zip.clicked.connect(self.save_windows_zip_dialog)
+        btn_row.addWidget(btn_srv)
+        btn_row.addWidget(btn_zip)
+        btn_row.addStretch()
+        sc_lay.addLayout(btn_row)
+        lay.addWidget(sec_card)
+
+        log_title = QLabel("Permission & Deletion Audit Log")
+        log_title.setStyleSheet("font-weight: 700; font-size: 14px;")
+        lay.addWidget(log_title)
+
+        self.table_audit = QTableWidget(0, 5)
+        self.table_audit.setHorizontalHeaderLabels(["Timestamp", "Requested", "Deleted", "Freed Space", "Mode"])
+        self.table_audit.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        lay.addWidget(self.table_audit, 1)
+        return page
+
+    # ---------------- NAVIGATION & DEVICE DISCOVERY ----------------
+    def switch_page(self, idx: int) -> None:
+        self.stack.setCurrentIndex(idx)
+        for i, btn in enumerate(self.nav_buttons):
+            btn.setProperty("active", i == idx)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+    def refresh_devices(self) -> None:
+        self.combo_devices.clear()
+        self.targets = self.engine.discover_all_targets()
+        if not self.targets:
+            self.combo_devices.addItem("No drives/phones found — Click Pick Folder or Sample Phone")
+        else:
+            for t in self.targets:
+                self.combo_devices.addItem(f"{t.name}  ({t.subtitle})")
+        self.lbl_status.setText(f"Detected {len(self.targets)} storage target(s). Plug phone via USB File Transfer (MTP) and click Refresh.")
+
+    def pick_custom_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Select Phone Folder, SD Card, or Backup Directory")
+        if not folder:
+            return
+        target = self.engine.create_folder_target(folder)
+        self.targets.insert(0, target)
+        self.combo_devices.insertItem(0, f"{target.name}  ({target.subtitle})")
+        self.combo_devices.setCurrentIndex(0)
+        self.lbl_status.setText(f"Selected folder: {folder}. Click 'Scan Storage' to analyze.")
+
+    def load_demo_phone(self) -> None:
+        demo_dir = Path(__file__).resolve().parents[1] / "demo_phone_storage"
+        created = create_demo_phone_storage(demo_dir)
+        target = self.engine.create_folder_target(created, name="Sample Android Phone (Demo)")
+        # Replace existing demo target if already added
+        self.targets = [t for t in self.targets if t.id != target.id]
+        self.targets.insert(0, target)
+        self.combo_devices.clear()
+        for t in self.targets:
+            self.combo_devices.addItem(f"{t.name}  ({t.subtitle})")
+        self.combo_devices.setCurrentIndex(0)
+        self.start_scan()
+
+    # ---------------- SCANNING ----------------
+    def start_scan(self) -> None:
+        if not self.targets:
+            QMessageBox.information(self, "S.D.PHONE CLEANER", "Please select a folder, connect your phone via USB MTP, or click 'Sample Phone'.")
+            return
+        if self.scan_worker and self.scan_worker.isRunning():
+            return
+
+        idx = self.combo_devices.currentIndex()
+        if idx < 0 or idx >= len(self.targets):
+            return
+        target = self.targets[idx]
+
+        self.btn_scan.setEnabled(False)
+        self.btn_stop.setVisible(True)
+        self.progress_bar.setVisible(True)
+        self.progress_bar.setRange(0, 0)
+        self.lbl_status.setText(f"Scanning {target.name}...")
+
+        self.scan_worker = ScanWorker(self.engine, target)
+        self.scan_worker.progress.connect(self._on_scan_progress)
+        self.scan_worker.finished_scan.connect(self._on_scan_finished)
+        self.scan_worker.failed_scan.connect(self._on_scan_failed)
+        self.scan_worker.start()
+
+    def cancel_scan(self) -> None:
+        if self.scan_worker and self.scan_worker.isRunning():
+            self.scan_worker.cancel()
+            self.lbl_status.setText("Stopping scan...")
+
+    def _on_scan_progress(self, msg: str, current: int, total: int) -> None:
+        self.lbl_status.setText(msg)
+        if total > 0:
+            self.progress_bar.setRange(0, total)
+            self.progress_bar.setValue(min(current, total))
+        else:
+            self.progress_bar.setRange(0, 0)
+
+    def _on_scan_failed(self, err: str) -> None:
+        self.btn_scan.setEnabled(True)
+        self.btn_stop.setVisible(False)
+        self.progress_bar.setVisible(False)
+        self.lbl_status.setText(f"Scan error: {err}")
+        QMessageBox.warning(self, "Scan Error", err)
+
+    def _on_scan_finished(self, result: ScanResult) -> None:
+        self.current_scan = result
+        self.btn_scan.setEnabled(True)
+        self.btn_stop.setVisible(False)
+        self.progress_bar.setVisible(False)
+
+        self._populate_dashboard(result)
+        self._refresh_all_data_table()
+        self._populate_duplicate_views(result)
+
+        self.lbl_status.setText(
+            f"Scan complete in {result.scan_duration_sec:.1f}s — "
+            f"{len(result.files)} files ({format_bytes(result.total_bytes_scanned)}), "
+            f"{len(result.duplicate_photos)} duplicate photo group(s), "
+            f"{len(result.duplicate_files)} duplicate file group(s)."
+        )
+
+    def _populate_dashboard(self, res: ScanResult) -> None:
+        self.lbl_dash_device.setText(
+            f"{res.target.name}  •  Scanned {format_bytes(res.total_bytes_scanned)} ({len(res.files)} files)"
+        )
+        self.lbl_dash_reclaim.setText(f"Reclaimable Duplicates: {format_bytes(res.total_reclaimable_bytes)}")
+        self.breakdown_bar.set_stats(res.category_stats)
+
+        for cat, card in self.cat_cards.items():
+            st = res.category_stats.get(cat)
+            if st:
+                card.update_values(format_bytes(st.total_bytes), f"{st.count} file(s)")
+
+        total_groups = len(res.duplicate_photos) + len(res.duplicate_files)
+        self.card_dups_summary.update_values(
+            format_bytes(res.total_reclaimable_bytes),
+            f"{total_groups} group(s) • Safe review",
+        )
+
+    # ---------------- ALL DATA TABLE ----------------
+    def _set_category_filter(self, cat: FileCategory | None) -> None:
+        self.active_category_filter = cat
+        for c, btn in self.filter_chips.items():
+            btn.setProperty("active", c == cat)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        self._refresh_all_data_table()
+
+    def _refresh_all_data_table(self) -> None:
+        self.table_files.setRowCount(0)
+        self.filtered_table_items = []
+        if not self.current_scan:
+            self._update_table_delete_btn()
+            return
+
+        query = self.search_input.text().strip().lower()
+        items = self.current_scan.files
+        if self.active_category_filter is not None:
+            items = [i for i in items if i.category == self.active_category_filter]
+        if query:
+            items = [i for i in items if query in i.name.lower() or query in i.path.lower()]
+
+        items = sorted(items, key=lambda x: x.size_bytes, reverse=True)[:1000]
+        self.filtered_table_items = items
+        self.table_files.setRowCount(len(items))
+
+        for row, item in enumerate(items):
+            chk_widget = QWidget()
+            chk_lay = QHBoxLayout(chk_widget)
+            chk_lay.setContentsMargins(0, 0, 0, 0)
+            chk_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            chk = QCheckBox()
+            chk.toggled.connect(self._update_table_delete_btn)
+            chk_lay.addWidget(chk)
+            self.table_files.setCellWidget(row, 0, chk_widget)
+
+            self.table_files.setItem(row, 1, QTableWidgetItem(item.name))
+            self.table_files.setItem(row, 2, QTableWidgetItem(item.category.value))
+            self.table_files.setItem(row, 3, QTableWidgetItem(format_bytes(item.size_bytes)))
+            self.table_files.setItem(row, 4, QTableWidgetItem(f"{format_timestamp(item.modified_ts)}  |  {item.path}"))
+
+        self._update_table_delete_btn()
+        if items:
+            self.table_files.selectRow(0)
+            self._on_table_row_selected(0, 1, -1, -1)
+
+    def _get_checked_table_items(self) -> list[FileItem]:
+        selected: list[FileItem] = []
+        for row, item in enumerate(self.filtered_table_items):
+            w = self.table_files.cellWidget(row, 0)
+            if w:
+                chk = w.findChild(QCheckBox)
+                if chk and chk.isChecked():
+                    selected.append(item)
+        return selected
+
+    def _update_table_delete_btn(self) -> None:
+        cnt = len(self._get_checked_table_items())
+        self.btn_delete_table.setText(f"🗑️ Delete Selected ({cnt})")
+        self.btn_delete_table.setEnabled(cnt > 0)
+
+    def _on_table_row_selected(self, row: int, _col: int, _prev_r: int, _prev_c: int) -> None:
+        if row < 0 or row >= len(self.filtered_table_items):
+            return
+        item = self.filtered_table_items[row]
+        self.lbl_preview_meta.setText(
+            f"Name: {item.name}\nCategory: {item.category.value}\n"
+            f"Size: {format_bytes(item.size_bytes)}\nModified: {format_timestamp(item.modified_ts)}\n"
+            f"Path: {item.path}"
+        )
+        if item.category == FileCategory.PHOTOS:
+            local = self.engine.ensure_preview_file(item)
+            if local and os.path.exists(local):
+                pix = QPixmap(local)
+                if not pix.isNull():
+                    self.lbl_preview_img.setPixmap(
+                        pix.scaled(240, 200, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    )
+                    return
+        self.lbl_preview_img.setPixmap(QPixmap())
+        self.lbl_preview_img.setText(f"[{item.category.value}]\n{item.extension or 'File'}")
+
+    # ---------------- DUPLICATE VIEWS ----------------
+    def _clear_layout_cards(self, layout: QVBoxLayout) -> None:
+        while layout.count() > 1:
+            child = layout.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+
+    def _populate_duplicate_views(self, res: ScanResult) -> None:
+        self._clear_layout_cards(self.dup_photos_layout)
+        self._clear_layout_cards(self.dup_files_layout)
+        self.dup_photo_cards = []
+        self.dup_file_cards = []
+
+        if res.duplicate_photos:
+            reclaim_p = sum(g.reclaimable_bytes for g in res.duplicate_photos)
+            self.lbl_dup_photos_info.setText(
+                f"Found {len(res.duplicate_photos)} duplicate/similar photo group(s) — can free up to {format_bytes(reclaim_p)}."
+            )
+            for grp in res.duplicate_photos:
+                card = DuplicateGroupCard(
+                    grp,
+                    resolve_preview=self.engine.ensure_preview_file,
+                    on_selection_changed=self._update_dup_photo_btn,
+                )
+                self.dup_photos_layout.insertWidget(self.dup_photos_layout.count() - 1, card)
+                self.dup_photo_cards.append(card)
+        else:
+            self.lbl_dup_photos_info.setText("No duplicate or visually similar photos found.")
+
+        if res.duplicate_files:
+            reclaim_f = sum(g.reclaimable_bytes for g in res.duplicate_files)
+            self.lbl_dup_files_info.setText(
+                f"Found {len(res.duplicate_files)} duplicate file group(s) — can free up to {format_bytes(reclaim_f)}."
+            )
+            for grp in res.duplicate_files:
+                card = DuplicateGroupCard(
+                    grp,
+                    resolve_preview=None,
+                    on_selection_changed=self._update_dup_file_btn,
+                )
+                self.dup_files_layout.insertWidget(self.dup_files_layout.count() - 1, card)
+                self.dup_file_cards.append(card)
+        else:
+            self.lbl_dup_files_info.setText("No duplicate files (videos, APKs, documents, audio) found.")
+
+        self._update_dup_photo_btn()
+        self._update_dup_file_btn()
+
+    def _select_extras_in_cards(self, cards: list[DuplicateGroupCard], update_fn: Callable[[], None]) -> None:
+        for card in cards:
+            card.select_all_except_best()
+        update_fn()
+
+    def _update_dup_photo_btn(self) -> None:
+        cnt = sum(len(c.get_checked_items()) for c in self.dup_photo_cards)
+        self.btn_del_dup_photos.setText(f"🗑️ Delete Selected Photos ({cnt})")
+        self.btn_del_dup_photos.setEnabled(cnt > 0)
+
+    def _update_dup_file_btn(self) -> None:
+        cnt = sum(len(c.get_checked_items()) for c in self.dup_file_cards)
+        self.btn_del_dup_files.setText(f"🗑️ Delete Selected Files ({cnt})")
+        self.btn_del_dup_files.setEnabled(cnt > 0)
+
+    # ---------------- MANDATORY PERMISSION-GATED DELETION ----------------
+    def _delete_from_table(self) -> None:
+        items = self._get_checked_table_items()
+        self._request_permission_and_delete(items)
+
+    def _delete_from_cards(self, cards: list[DuplicateGroupCard]) -> None:
+        items: list[FileItem] = []
+        for card in cards:
+            items.extend(card.get_checked_items())
+        self._request_permission_and_delete(items)
+
+    def _request_permission_and_delete(self, items: list[FileItem]) -> None:
+        if not items:
+            return
+        dlg = PermissionDialog(items, parent=self)
+        dlg.exec()
+        if not dlg.permission_granted:
+            self.lbl_status.setText("Deletion cancelled — no permission granted, all files kept safely.")
+            return
+
+        self.progress_bar.setVisible(True)
+        self.progress_bar.setRange(0, len(items))
+        self.delete_worker = DeleteWorker(
+            engine=self.engine,
+            items=items,
+            user_confirmed=True,
+            use_recycle_bin=dlg.use_recycle_bin,
+        )
+        self.delete_worker.progress.connect(self._on_scan_progress)
+        self.delete_worker.finished_delete.connect(self._on_delete_finished)
+        self.delete_worker.failed_delete.connect(self._on_scan_failed)
+        self.delete_worker.start()
+
+    def _on_delete_finished(self, res: DeleteResult) -> None:
+        self.progress_bar.setVisible(False)
+        self._refresh_audit_log()
+        mode = "moved to Recycle Bin" if res.used_recycle_bin else "deleted"
+        msg = f"Successfully {mode} {len(res.deleted_paths)} file(s), freeing {format_bytes(res.freed_bytes)}."
+        if res.failed_items:
+            msg += f"\n{len(res.failed_items)} item(s) could not be deleted."
+        QMessageBox.information(self, "S.D.PHONE CLEANER — Cleanup Complete", msg)
+        # Re-scan current target so dashboard & duplicates reflect live state
+        self.start_scan()
+
+    def _refresh_audit_log(self) -> None:
+        logs = self.engine.permission_log
+        self.table_audit.setRowCount(len(logs))
+        for row, entry in enumerate(reversed(logs)):
+            self.table_audit.setItem(row, 0, QTableWidgetItem(entry["timestamp"]))
+            self.table_audit.setItem(row, 1, QTableWidgetItem(str(entry["requested"])))
+            self.table_audit.setItem(row, 2, QTableWidgetItem(str(entry["deleted"])))
+            self.table_audit.setItem(row, 3, QTableWidgetItem(format_bytes(entry["freed_bytes"])))
+            mode = "Recycle Bin (Permitted)" if entry["recycle_bin"] else "Direct Delete (Permitted)"
+            self.table_audit.setItem(row, 4, QTableWidgetItem(mode))
+
+    # ---------------- ANDROID PORTAL & ZIP DOWNLOAD ----------------
+    def open_portal_dialog(self) -> None:
+        phone_url = self.portal.start()
+        win_url = self.portal.windows_download_url
+        qr_bytes = make_qr_png_bytes(phone_url)
+        dlg = PhonePortalDialog(
+            phone_url=phone_url,
+            win_download_url=win_url,
+            qr_png_bytes=qr_bytes,
+            on_save_zip=self.save_windows_zip_dialog,
+            parent=self,
+        )
+        dlg.exec()
+
+    def save_windows_zip_dialog(self) -> None:
+        save_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save S.D.PHONE CLEANER Windows 11 Package",
+            str(Path.home() / "Downloads" / "SD_PHONE_CLEANER_Windows11.zip"),
+            "ZIP Archive (*.zip)",
+        )
+        if not save_path:
+            return
+        data = create_windows_zip_bytes()
+        Path(save_path).write_bytes(data)
+        QMessageBox.information(
+            self,
+            "Package Saved",
+            f"Saved downloadable Windows 11 package to:\n{save_path}",
+        )
+
+    def closeEvent(self, event) -> None:
+        self.portal.stop()
+        super().closeEvent(event)

@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.log
+.pytest_cache/
+demo_phone_storage/
+dist/SD_PHONE_CLEANER_Windows11.zip
+android_app/.gradle/
+android_app/build/
+android_app/app/build/
+android_app/.idea/
+*.iml
