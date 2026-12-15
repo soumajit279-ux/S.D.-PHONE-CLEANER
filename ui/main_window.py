@@ -1146,13 +1146,23 @@ class MainWindow(QMainWindow):
         if new_lang:
             self.ai_memory.language = new_lang
             self.ai_memory.save()
-        if "scan" in txt.lower() and "dup" not in txt.lower() and "photo" not in txt.lower():
+        q = txt.lower()
+        if any(k in q for k in ("upi", "pay", "gpay", "phonepe", "পেমেন্ট", "ইউপিআই")):
+            self.open_upi_protector_dialog()
+        elif any(k in q for k in ("backup", "restore", "recent", "ব্যাকআপ", "রিসেন্ট", "রিস্টোর")):
+            self.open_backup_vault_dialog()
+        elif any(k in q for k in ("hack", "spy", "virus", "risk", "হ্যাক")):
+            self.switch_page(4)
+            if self.current_scan:
+                self.run_risk_file_scan()
+        elif any(k in q for k in ("scan", "optimis", "optimiz", "স্ক্যান", "অপ্টিমাইজ", "অপটিমাইজ")) and "dup" not in q and "photo" not in q:
             self.start_scan()
         elif target_page is not None:
             self.switch_page(target_page)
-        self.lbl_ai_advice.setText(f"🤖 \"{txt}\" → {reply}")
-        if self.voice_guide.enabled:
-            self.voice_guide.speak(reply, english_fallback=en_fallback)
+        if reply:
+            self.lbl_ai_advice.setText(f"🤖 \"{txt}\" → {reply}")
+            if self.voice_guide.enabled:
+                self.voice_guide.speak(reply, english_fallback=en_fallback)
 
     def _on_voice_command_heard(self, ok: bool, txt: str) -> None:
         if not ok:

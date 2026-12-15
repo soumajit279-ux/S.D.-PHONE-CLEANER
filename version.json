@@ -1,10 +1,10 @@
 {
-  "version": "4.3.6",
-  "version_code": 15,
-  "android_build": 22,
-  "android_version": "4.3.6",
-  "title": "S.D.PHONE CLEANER v4.3.6 — UPI Protector, Recent Deleted Backup Vault, Fullscreen Photo Zoom & Anti-Loop AI",
-  "notes": "Fixes Smart Scan & Optimise media permissions/error handling, stops AI infinite echo loop, adds AI Phone Hack & sideloaded APK inspection, and shows old-version update popup on startup.",
+  "version": "4.3.7",
+  "version_code": 16,
+  "android_build": 23,
+  "android_version": "4.3.7",
+  "title": "S.D.PHONE CLEANER v4.3.7 — Fast Play Store-Safe Risk Scan, Real App Logos, 128 GB Tier & Smart Scan/Optimise Fix",
+  "notes": "Fixes slow Virus & Risk scan and removes false Play Store red alerts (e.g. Truecaller), renders real app icons across Apps & UPI Protector, shows full ROM tier (e.g. 128 GB), fixes Smart Scan/Optimise media query & permission handling, stops unsolicited AI fallback speech, and removes duplicate update banner.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.6/SD_PHONE_CLEANER.apk"
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.7/SD_PHONE_CLEANER.apk"
 }

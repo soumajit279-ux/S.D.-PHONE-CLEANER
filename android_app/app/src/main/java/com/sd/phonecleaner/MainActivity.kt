@@ -425,20 +425,20 @@ fun SDPhoneCleanerApp() {
                 if (lang == "bn") "দুঃখিত, আমি কেবল S.D.PHONE CLEANER অ্যাপের ভেতরের স্ক্রিন দেখতে ও সাহায্য করতে পারি—বাইরের তথ্যের অ্যাক্সেস আমার নেই।"
                 else "Sorry, I can only inspect files and tools inside S.D.PHONE CLEANER — I don't have access outside this app."
             }
-            "hack" in spoken || "spy" in spoken || "হ্যাক" in spoken || "নিরাপদ" in spoken -> {
+            "hack" in spoken || "spy" in spoken || "হ্যাক" in spoken || "হ্যাকিং" in spoken || "নিরাপদ" in spoken || "safe" in spoken -> {
                 requestHackScanTick++
-                if (lang == "bn") "আমি এখনই আপনার ফোনের সব ইনস্টল করা অ্যাপ ও আননোন সোর্স স্ক্যান করে দেখছি..."
+                if (lang == "bn") "আমি এখনই আপনার ফোনের সব ইনস্টল করা অ্যাপ, আননোন সোর্স ও স্ক্রিন-ওভারলে পারমিশন স্ক্যান করে দেখছি..."
                 else "Scanning installed apps, sideloaded APKs, and screen-overlay permissions now..."
             }
-            "optimise" in spoken || "optimize" in spoken || "অপ্টিমাইজ" in spoken -> {
+            "optimis" in spoken || "optimiz" in spoken || "অপ্টিমাইজ" in spoken || "অপটিমাইজ" in spoken || "অপটিমাইজেশন" in spoken -> {
                 requestOptimiseTick++
-                if (lang == "bn") "হ্যাঁ, এখনই ফোন অপ্টিমাইজ ও মেমোরি স্ক্যান শুরু করছি।"
-                else "Starting optimisation and smart storage scan for you right now."
+                if (lang == "bn") "হ্যাঁ, এখনই র‍্যাম অপ্টিমাইজ, ক্যাশ ক্লিন ও স্মার্ট স্ক্যান শুরু করছি।"
+                else "Starting RAM optimisation, cache clean, and Smart Scan right now."
             }
-            "scan" in spoken || "স্ক্যান" in spoken -> {
+            "smart" in spoken || "scan" in spoken || "স্ক্যান" in spoken || "স্মার্ট" in spoken || "স্মাট" in spoken -> {
                 requestSmartScanTick++
-                if (lang == "bn") "স্মার্ট স্ক্যান শুরু করছি—এক মুহূর্ত অপেক্ষা করুন।"
-                else "Running Smart Scan across Photos, Videos, APKs, and Social folders now."
+                if (lang == "bn") "স্মার্ট স্ক্যান শুরু করছি—ফটো, ভিডিও, ডুপ্লিকেট ও APK পরীক্ষা হচ্ছে।"
+                else "Running Smart Scan across Photos, Videos, APKs, and Duplicates now."
             }
             "dup" in spoken || "similar" in spoken || "ডুপ্লিকেট" in spoken -> {
                 subRoute = ActiveRoute.Home; bottomTab = 2
@@ -458,12 +458,16 @@ fun SDPhoneCleanerApp() {
                 if (lang == "bn") "আমি দেখে বলছি—আপনার ডিভাইসে ${videos.size}টি ভিডিও রয়েছে ($vSize)।"
                 else "Checking right now — you have ${videos.size} video(s) totaling $vSize."
             }
-            "apk" in spoken || "app" in spoken -> {
+            "apk" in spoken -> {
                 subRoute = ActiveRoute.Storage("APKs")
                 if (lang == "bn") "চেক করে বলছি—আপনার ডিভাইসে ${apks.size}টি APK ফাইল রয়েছে।"
                 else "Found ${apks.size} APK installer file(s) ready to inspect."
             }
-            "whatsapp" in spoken || "social" in spoken || "হোয়াটসঅ্যাপ" in spoken -> {
+            "all app" in spoken || "অ্যাপস" in spoken || "সোর্স" in spoken || "install source" in spoken -> {
+                subRoute = ActiveRoute.AppMgr(if ("source" in spoken || "সোর্স" in spoken) "sources" else "all")
+                if (lang == "bn") "অ্যাপ ম্যানেজার ও ইনস্টল সোর্স খুলে দিচ্ছি।" else "Opening App Management & Install Sources."
+            }
+            "whatsapp" in spoken || "social" in spoken || "হোয়াটসঅ্যাপ" in spoken || "সোশ্যাল" in spoken -> {
                 subRoute = ActiveRoute.Storage("WhatsApp")
                 val wSize = formatBytes(wa.sumOf { it.sizeBytes })
                 if (lang == "bn") "হ্যাঁ, এখনই দেখে বলছি—WhatsApp-এ ${wa.size}টি ফাইল রয়েছে ($wSize)।"
@@ -475,27 +479,28 @@ fun SDPhoneCleanerApp() {
                 if (lang == "bn") "আমি দেখে বলছি—ব্যাটারির আসল ক্ষমতা ${bh.designCapacityMah} mAh এবং বর্তমান কার্যক্ষমতা ${bh.effectiveCapacityMah} mAh (${bh.healthPct}%)।"
                 else "Checking Battery Health — Original ${bh.designCapacityMah} mAh vs current effective ${bh.effectiveCapacityMah} mAh (${bh.healthPct}%)."
             }
-            "storage" in spoken || "space" in spoken || "স্টোরেজ" in spoken -> {
-                if (lang == "bn") "চেক করে বলছি—মোট ${formatBytes(deviceSpace.totalBytes)}-এর মধ্যে ${formatBytes(deviceSpace.freeBytes)} জায়গা ফাঁকা রয়েছে।"
-                else "You have ${formatBytes(deviceSpace.freeBytes)} free out of ${formatBytes(deviceSpace.totalBytes)} total storage."
+            "storage" in spoken || "space" in spoken || "gb" in spoken || "স্টোরেজ" in spoken || "জায়গা" in spoken || "জিবি" in spoken -> {
+                val hwTotal = formatHardwareTotalStorage(deviceSpace.totalBytes)
+                if (lang == "bn") "আপনার ফোনের মোট স্টোরেজ $hwTotal (ব্যবহারযোগ্য ${formatBytes(deviceSpace.totalBytes)})—যার মধ্যে ${formatBytes(deviceSpace.freeBytes)} ফাঁকা রয়েছে।"
+                else "Your phone has $hwTotal total storage (${formatBytes(deviceSpace.totalBytes)} usable), with ${formatBytes(deviceSpace.freeBytes)} currently free."
             }
             "hear" in spoken || "hello" in spoken || "hi" in spoken || "শুনতে" in spoken || "হ্যালো" in spoken -> {
-                if (lang == "bn") "হ্যাঁ, আমি আপনার কথা স্পষ্ট শুনতে পাচ্ছি! বলুন, ফটো, ভিডিও, ডুপ্লিকেট বা ব্যাটারির কী চেক করে দেব?"
-                else "Yes, I hear you clearly! Ask me how many photos, duplicates, or battery health you want to check."
+                if (lang == "bn") "হ্যাঁ, বলুন—ফটো, ডুপ্লিকেট, স্মার্ট স্ক্যান বা হ্যাক চেক কী করব?"
+                else "Yes, listening! Say Smart Scan, Optimise, Duplicates, Battery, or Hack Check."
             }
-            "theft" in spoken || "alarm" in spoken || "চুরি" in spoken -> {
+            "theft" in spoken || "alarm" in spoken || "চুরি" in spoken || "থেফট" in spoken -> {
                 subRoute = ActiveRoute.Theft
                 if (lang == "bn") "থেফট প্রোটেকশন ও চার্জার অ্যালার্ম খুলে দিচ্ছি।" else "Opening Theft Protection alarm."
             }
-            "pay" in spoken || "upi" in spoken || "gpay" in spoken || "amazon" in spoken || "পেমেন্ট" in spoken -> {
+            "pay" in spoken || "upi" in spoken || "gpay" in spoken || "amazon" in spoken || "পেমেন্ট" in spoken || "ইউপিআই" in spoken -> {
                 subRoute = ActiveRoute.Payment
-                if (lang == "bn") "পেমেন্ট প্রোটেকশন সিকিউরিটি চেক খুলে দিচ্ছি।" else "Opening Payment Protection security verifier."
+                if (lang == "bn") "UPI প্রোটেক্টর ও পেমেন্ট সিকিউরিটি খুলে দিচ্ছি।" else "Opening UPI Protector security verifier."
             }
             "data" in spoken || "ডেটা" in spoken -> {
                 subRoute = ActiveRoute.DataUsage
                 if (lang == "bn") "ডেটা ইউজেস মনিটর খুলে দিচ্ছি।" else "Opening Data Usage monitor."
             }
-            "trinity" in spoken || "engine" in spoken -> {
+            "trinity" in spoken || "engine" in spoken || "ট্রিনিটি" in spoken -> {
                 subRoute = ActiveRoute.Engine
                 if (lang == "bn") "ট্রিনিটি এসডি ইঞ্জিন খুলে দিচ্ছি।" else "Opening Trinity SD Engine."
             }
@@ -507,15 +512,27 @@ fun SDPhoneCleanerApp() {
                 showMedicalDialog = true
                 if (lang == "bn") "ইমার্জেন্সি মেডিকেল ইনফো কার্ড খুলছি।" else "Opening Medical Info card."
             }
-            "util" in spoken || "tool" in spoken || "clon" in spoken || "kid" in spoken -> {
+            "sos" in spoken || "emergency" in spoken || "ইমার্জেন্সি" in spoken -> {
+                openTool(ToolId.EMERGENCY_SOS)
+                if (lang == "bn") "ইমার্জেন্সি SOS সেটিংস খুলছি।" else "Opening Emergency SOS settings."
+            }
+            "priv" in spoken || "প্রাইভেসি" in spoken || "permission" in spoken || "পারমিশন" in spoken -> {
+                openTool(if ("permi" in spoken || "পারমিশন" in spoken) ToolId.APP_PERMISSIONS else ToolId.PRIVATE_SAFE)
+                if (lang == "bn") "প্রাইভেসি ও অ্যাপ পারমিশন অডিট খুলছি।" else "Opening Privacy & App Permissions."
+            }
+            "recover" in spoken || "রিকাভার" in spoken || "system app" in spoken -> {
+                openTool(ToolId.RECOVER_SYSTEM)
+                if (lang == "bn") "সিস্টেম অ্যাপ রিকভারি খুলছি।" else "Opening Recover System Apps."
+            }
+            "util" in spoken || "tool" in spoken || "clon" in spoken || "kid" in spoken || "টুল" in spoken || "ক্লোন" in spoken || "কিড" in spoken -> {
                 subRoute = ActiveRoute.Home; bottomTab = 3
                 if (lang == "bn") "সব ইউটিলিটিস (অ্যাপ ক্লোনার, কিডস স্পেস, অল অ্যাপস) খুলে দিচ্ছি।" else "Opening all Utilities including App Cloner, Kids Space, and All Apps."
             }
-            "virus" in spoken || "risk" in spoken -> {
+            "virus" in spoken || "risk" in spoken || "ভাইরাস" in spoken -> {
                 subRoute = ActiveRoute.Viruses
                 if (lang == "bn") "সিকিউরিটি ও রিস্ক স্ক্যানার খুলে দিচ্ছি।" else "Opening Virus and Risk Scanner."
             }
-            "boost" in spoken || "ram" in spoken -> {
+            "boost" in spoken || "ram" in spoken || "বুস্ট" in spoken || "র‍্যাম" in spoken -> {
                 subRoute = ActiveRoute.Boost
                 if (lang == "bn") "সিস্টেম বুস্ট ও র‍্যাম অপ্টিমাইজার খুলে দিচ্ছি।" else "Opening System Boost."
             }
@@ -524,10 +541,7 @@ fun SDPhoneCleanerApp() {
                 if (lang == "bn") "রিসেন্ট ডিলিটেড ও ব্যাকআপ ভল্ট খুলে দিচ্ছি—এখান থেকে ডিলিট করা ফটো-ভিডিও রিস্টোর করতে পারবেন।"
                 else "Opening Recent Deleted & Backup Vault to restore deleted photos, videos, and files."
             }
-            else -> {
-                if (lang == "bn") "আমি কেবল অ্যাপের ভেতরের স্টোরেজ ও টুলস নিয়ে সাহায্য করতে পারি। জানতে চাইলে বলুন—কতগুলো ফটো আছে, ডুপ্লিকেট দেখাও, ব্যাটারি চেক করো বা বাংলায় বলো।"
-                else "I only assist with screens & files inside S.D.PHONE CLEANER. Ask 'How many photos', 'Show duplicates', 'Battery health', or 'Speak in Bengali'."
-            }
+            else -> ""
         }
     }
 
@@ -579,10 +593,17 @@ fun SDPhoneCleanerApp() {
                 override fun onResults(results: Bundle?) {
                     micListeningNow = false
                     liveMicOn = false
+                    val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                    if (scores != null && scores.isNotEmpty() && scores[0] >= 0f && scores[0] < 0.52f) {
+                        return
+                    }
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
-                    if (spoken.isNotBlank()) {
-                        lastHeardText = spoken
-                        speakAi(handleVoiceInput(spoken))
+                    if (spoken.trim().length >= 2) {
+                        val reply = handleVoiceInput(spoken)
+                        if (reply.isNotBlank()) {
+                            lastHeardText = spoken
+                            speakAi(reply)
+                        }
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
@@ -729,14 +750,18 @@ fun SDPhoneCleanerApp() {
                 val merged = (itemsList + media).distinctBy { it.uri.toString() }.sortedByDescending { it.sizeBytes }
                 itemsList = merged
                 scanStatus = "Matching exact & visually similar duplicates..."
-                dupGroups = findAllDuplicates(context, merged)
+                dupGroups = try {
+                    findAllDuplicates(context, merged)
+                } catch (_: Throwable) {
+                    dupGroups
+                }
                 deviceSpace = readDeviceSpace(context)
                 scanStatus = if (merged.isEmpty()) {
-                    "No media found — tap Data -> Pick Folder or check Media Permission."
+                    "0 media found — check App Permissions or tap Social & Files > Pick Folder."
                 } else {
-                    "Analyzed ${merged.size} files • ${dupGroups.size} duplicate group(s)"
+                    "Smart Scan Complete: ${merged.size} files • ${dupGroups.size} duplicate group(s)"
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 scanStatus = "Scan error: ${e.message?.take(45) ?: "Please retry"}"
             } finally {
                 scanning = false
@@ -751,8 +776,14 @@ fun SDPhoneCleanerApp() {
         if (anyGranted) {
             runDirectScan()
         } else {
-            Toast.makeText(context, "Please allow Photos/Videos permission or use Pick Folder", Toast.LENGTH_LONG).show()
-            scanStatus = "Media permission needed — allow in App Info or tap Data > Pick Folder"
+            runDirectScan()
+            Toast.makeText(context, "Grant Photos & Media permission in App Info to scan all folders", Toast.LENGTH_LONG).show()
+            scanStatus = "Limited scan ran — allow Photos/Media in App Info or use Pick Folder"
+            try {
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                context.startActivity(intent)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -774,17 +805,35 @@ fun SDPhoneCleanerApp() {
         }
     }
 
-    LaunchedEffect(requestSmartScanTick) {
-        if (requestSmartScanTick > 0) triggerSmartScan()
-    }
-
-    LaunchedEffect(requestOptimiseTick) {
-        if (requestOptimiseTick > 0) {
+    fun runOptimiseFlow() {
+        if (optimising) return
+        scope.launch {
             optimising = true
-            scanStatus = "Optimising RAM & scanning storage..."
+            scanStatus = "Optimising RAM, clearing temp cache & checking APKs..."
             try {
+                val freedCacheBytes = withContext(Dispatchers.IO) {
+                    var bytes = 0L
+                    fun cleanTmp(dir: java.io.File?) {
+                        dir?.listFiles()?.forEach { f ->
+                            if (f.isFile) {
+                                bytes += f.length()
+                                try { f.delete() } catch (_: Exception) {}
+                            }
+                        }
+                    }
+                    cleanTmp(context.cacheDir)
+                    cleanTmp(context.externalCacheDir)
+                    bytes
+                }
                 System.gc()
-                delay(600)
+                delay(450)
+                val ram = readRamInfo(context)
+                val apps = withContext(Dispatchers.IO) { scanInstalledApps(context) }
+                val riskCount = apps.count { !it.isSystem && it.installerSource == "Sideloaded / Unknown" }
+                deviceSpace = readDeviceSpace(context)
+                scanStatus = "Optimised RAM (${formatBytes(ram.availBytes)} free) • ${formatBytes(freedCacheBytes)} cache cleared • $riskCount sideloaded APK(s)"
+            } catch (e: Throwable) {
+                scanStatus = "Optimise error: ${e.message?.take(45) ?: "Please retry"}"
             } finally {
                 optimising = false
             }
@@ -792,24 +841,32 @@ fun SDPhoneCleanerApp() {
         }
     }
 
+    LaunchedEffect(requestSmartScanTick) {
+        if (requestSmartScanTick > 0) triggerSmartScan()
+    }
+
+    LaunchedEffect(requestOptimiseTick) {
+        if (requestOptimiseTick > 0) runOptimiseFlow()
+    }
+
     LaunchedEffect(requestHackScanTick) {
         if (requestHackScanTick > 0) {
-            val apps = withContext(Dispatchers.IO) { scanInstalledApps(context) }
-            val sideloaded = apps.filter { !it.isSystem && it.installerSource == "Sideloaded / Unknown" }
-            val overlay = apps.filter { !it.isSystem && "Screen Overlay" in it.sensitivePermissions }
+            val apps = withContext(Dispatchers.IO) { scanInstalledApps(context, includeSystemDetails = false) }
+            val flagged = apps.filter { it.riskScore >= 1 }
+            val highRisk = apps.filter { it.riskScore >= 2 }
             subRoute = ActiveRoute.Viruses
-            val msg = if (sideloaded.isNotEmpty() || overlay.isNotEmpty()) {
-                val sampleNames = sideloaded.take(3).joinToString(", ") { it.appName }
+            val msg = if (flagged.isNotEmpty()) {
+                val sampleNames = flagged.take(3).joinToString(", ") { it.appName }
                 if (aiState.languageCode == "bn") {
-                    "সতর্কতা! ${sideloaded.size}টি আননোন সোর্স অ্যাপ ${if (sampleNames.isNotBlank()) "($sampleNames)" else ""} ও ${overlay.size}টি স্ক্রিন-ওভারলে অ্যাপ পাওয়া গেছে। রিস্ক স্ক্রিনে রিভিউ করে আনইনস্টল করুন।"
+                    "সতর্কতা! ${flagged.size}টি আননোন সোর্স অ্যাপ ${if (sampleNames.isNotBlank()) "($sampleNames)" else ""} ও ${highRisk.size}টি উচ্চ ঝুঁকির পারমিশন পাওয়া গেছে। Play Store-এর অ্যাপগুলো নিরাপদ রয়েছে।"
                 } else {
-                    "Security alert: found ${sideloaded.size} sideloaded APK(s) and ${overlay.size} overlay-capable app(s). Review them on Viruses & Risks now."
+                    "Security check: found ${flagged.size} sideloaded APK(s) (${highRisk.size} high-risk). Official Play Store apps are safe."
                 }
             } else {
                 if (aiState.languageCode == "bn") {
-                    "আমি সব ইনস্টল করা অ্যাপ পরীক্ষা করেছি—কোনো সন্দেহজনক আননোন সোর্স বা গোপন ওভারলে অ্যাপ পাওয়া যায়নি। আপনার ফোন নিরাপদ রয়েছে।"
+                    "সব ইনস্টল করা অ্যাপ পরীক্ষা সম্পন্ন—কোনো সন্দেহজনক আননোন সোর্স বা হ্যাক ঝুঁকি পাওয়া যায়নি। আপনার ফোন নিরাপদ রয়েছে।"
                 } else {
-                    "All installed apps look safe — zero unknown sideloaded APKs or suspicious screen-overlay threats detected."
+                    "All installed apps passed security check — zero sideloaded threats or suspicious hack risks found."
                 }
             }
             lastHeardText = msg
@@ -1010,15 +1067,7 @@ fun SDPhoneCleanerApp() {
                                 availableUpdate = availableUpdate,
                                 updateCheckMessage = updateCheckMessage,
                                 onOpenUpdate = { showUpdateDialog = true },
-                                onOptimise = {
-                                    scope.launch {
-                                        optimising = true
-                                        System.gc()
-                                        delay(750)
-                                        optimising = false
-                                        triggerSmartScan()
-                                    }
-                                },
+                                onOptimise = { runOptimiseFlow() },
                                 onSmartScan = { triggerSmartScan() },
                                 onOpenStorage = { subRoute = ActiveRoute.Storage("All") },
                                 onOpenStorageFilter = { subRoute = ActiveRoute.Storage(it) },
@@ -1461,10 +1510,6 @@ private fun OverviewHubScreen(
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = SafeGreen)
                 }
             }
-        } else if (updateCheckMessage != null) {
-            Surface(color = GlassWhite, shape = RoundedCornerShape(12.dp)) {
-                Text(updateCheckMessage, fontSize = 12.sp, color = DeepBlue, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(10.dp))
-            }
         }
 
         // Hero Score & Storage Card with live orbital sweep
@@ -1573,9 +1618,9 @@ private fun OverviewHubScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "${formatBytes(deviceSpace.usedBytes)} / ${formatBytes(deviceSpace.totalBytes)} used",
+                                "${formatHardwareTotalStorage(deviceSpace.totalBytes)} Total • ${formatBytes(deviceSpace.usedBytes)} / ${formatBytes(deviceSpace.totalBytes)}",
                                 color = Color.White.copy(alpha = 0.94f),
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
@@ -1627,7 +1672,7 @@ private fun OverviewHubScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             HubCard(
                 title = "🧹 Storage cleanup",
-                subtitle = "${formatBytes(deviceSpace.usedBytes)} / ${formatBytes(deviceSpace.totalBytes)}",
+                subtitle = "${formatHardwareTotalStorage(deviceSpace.totalBytes)} • ${formatBytes(deviceSpace.freeBytes)} Free",
                 badge = "Fast Clean",
                 icon = Icons.Rounded.CleaningServices,
                 tint = BrandBlue,

@@ -411,7 +411,14 @@ def build_vip_voice_reply(
         en_s = "Opening Social and Storage Data to inspect WhatsApp, Instagram, audio, and PDFs."
         return ("সোশ্যাল মিডিয়া ও ফাইল তালিকা খুলে দিচ্ছি।" if lang == "bn" else en_s, en_s, 1, None)
 
-    if any(k in q for k in ("storage", "space", "total", "স্ক্যান", "স্টোরেজ")):
+    if any(k in q for k in ("optimis", "optimiz", "smart", "scan", "storage", "space", "total", "স্ক্যান", "স্টোরেজ", "অপ্টিমাইজ", "অপটিমাইজ")):
+        if "optimis" in q or "optimiz" in q or "smart" in q or "অপ্টিমাইজ" in q or "অপটিমাইজ" in q or "স্ক্যান" in q:
+            return (
+                "এখনই স্মার্ট স্ক্যান ও অপ্টিমাইজ শুরু করছি।" if lang == "bn" else "Starting Smart Scan and system optimisation right now.",
+                "Starting Smart Scan and system optimisation right now.",
+                0,
+                None,
+            )
         if scan is not None:
             bn_st = f"দেখে বলছি—স্ক্যান করা {len(scan.files)}টি ফাইলের মোট সাইজ {format_bytes(scan.total_bytes_scanned)}।"
             en_st = f"Scanned {len(scan.files)} files totaling {format_bytes(scan.total_bytes_scanned)}."
@@ -423,14 +430,30 @@ def build_vip_voice_reply(
             None,
         )
 
+    if any(k in q for k in ("upi", "pay", "gpay", "phonepe", "পেমেন্ট", "ইউপিআই")):
+        return (
+            "UPI প্রোটেক্টর খুলে দিচ্ছি।" if lang == "bn" else "Opening UPI Protector security check.",
+            "Opening UPI Protector security check.",
+            0,
+            None,
+        )
+
+    if any(k in q for k in ("backup", "restore", "recent", "ব্যাকআপ", "রিসেন্ট", "রিস্টোর")):
+        return (
+            "রিসেন্ট ডিলিটেড ও ব্যাকআপ ভল্ট খুলে দিচ্ছি।" if lang == "bn" else "Opening Recent Deleted & Backup Vault.",
+            "Opening Recent Deleted & Backup Vault.",
+            0,
+            None,
+        )
+
     if any(k in q for k in ("hack", "spy", "virus", "risk", "malware", "হ্যাক")):
         if scan is not None:
             apk_cnt = sum(1 for f in scan.files if f.category == FileCategory.APKS)
             bn_hk = f"আমি স্ক্যান করে দেখেছি—{apk_cnt}টি APK ইনস্টলার পাওয়া গেছে। রিস্ক স্ক্যানার ট্যাবে গিয়ে ঝুঁকিপূর্ণ ফাইলগুলো যাচাই করতে পারেন।"
             en_hk = f"Checking security now — found {apk_cnt} APK file(s) in scanned storage. Opening Boost & Risk Scanner to inspect any suspicious installers."
             return (bn_hk if lang == "bn" else en_hk, en_hk, 4, None)
-        bn_hk2 = "সিকিউরিটি ও হ্যাক রিস্ক চেক করতে সিকিউরিটি স্ক্যানার খুলছি—প্রথমে Scan Storage চালিয়ে নিন।"
-        en_hk2 = "Opening Virus and Risk Scanner — run Scan Storage first so I can inspect suspicious APKs or scripts."
+        bn_hk2 = "সিকিউরিটি ও হ্যাক রিস্ক চেক করতে সিকিউরিটি স্ক্যানার খুলছি।"
+        en_hk2 = "Opening Virus and Risk Scanner to check APKs and scripts."
         return (bn_hk2 if lang == "bn" else en_hk2, en_hk2, 4, None)
 
     if any(k in q for k in ("apk", "update", "battery", "jarvis", "hud", "qr", "আপডেট", "সিকিউরিটি", "ব্যাটারি")):
@@ -443,10 +466,7 @@ def build_vip_voice_reply(
         en_del = "For your safety, I never auto-delete. Select files, click Delete Selected, tick confirmation, and approve."
         return (bn_del if lang == "bn" else en_del, en_del, None, None)
 
-    mem_txt = f" ({format_bytes(memory.total_freed_lifetime)} freed overall)" if (memory and memory.total_freed_lifetime > 0) else ""
-    bn_def = "হ্যাঁ শুনছি! আমাকে জিজ্ঞাসা করতে পারেন—কতগুলো ফটো আছে, ডুপ্লিকেট দেখাও, স্টোরেজ স্ক্যান করো, অথবা বাংলা/ইংরেজিতে কথা বলো।"
-    en_def = f"I am S.D. AI Assistant{mem_txt}. Ask me how many photos or videos you have, check duplicates, or switch to Bengali."
-    return (bn_def if lang == "bn" else en_def, en_def, None, None)
+    return ("", "", None, None)
 
 
 def build_voice_guidance_reply(query: str, language: str = "en") -> tuple[str, int | None]:

@@ -573,7 +573,10 @@ suspend fun readNetworkUsage(context: Context): NetworkUsageSummary = withContex
     NetworkUsageSummary(perm, wifiMonth, mobileMonth, sessionBytes, dailyPoints)
 }
 
-suspend fun scanInstalledApps(context: Context): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
+suspend fun scanInstalledApps(
+    context: Context,
+    includeSystemDetails: Boolean = false
+): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
     val pm = context.packageManager
     val out = mutableListOf<InstalledAppInfo>()
     val usageOk = hasUsageStatsPermission(context)
@@ -595,7 +598,11 @@ suspend fun scanInstalledApps(context: Context): List<InstalledAppInfo> = withCo
         @Suppress("DEPRECATION")
         pm.getInstalledApplications(0)
     }
-    installed.forEach { resolvedPkgs.add(it.packageName) }
+    val appInfoMap = HashMap<String, ApplicationInfo>(installed.size)
+    installed.forEach {
+        appInfoMap[it.packageName] = it
+        resolvedPkgs.add(it.packageName)
+    }
 
     val riskyPerms = setOf(
         "android.permission.SYSTEM_ALERT_WINDOW" to "Screen Overlay",
@@ -606,11 +613,21 @@ suspend fun scanInstalledApps(context: Context): List<InstalledAppInfo> = withCo
         "android.permission.CAMERA" to "Camera",
         "android.permission.RECORD_AUDIO" to "Microphone"
     )
+    val officialStores = setOf(
+        "com.android.vending",
+        "com.heytap.market",
+        "com.oppo.market",
+        "com.coloros.appmarket",
+        "com.xiaomi.market",
+        "com.sec.android.app.samsungapps",
+        "com.vivo.appstore",
+        "com.amazon.venezia"
+    )
 
     for (pkg in resolvedPkgs) {
         if (pkg == context.packageName) continue
         try {
-            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val appInfo = appInfoMap[pkg] ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
             } else {
                 @Suppress("DEPRECATION")
@@ -619,20 +636,25 @@ suspend fun scanInstalledApps(context: Context): List<InstalledAppInfo> = withCo
             val isSys = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             val label = pm.getApplicationLabel(appInfo)?.toString() ?: pkg
 
-            val installerPkg = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    pm.getInstallSourceInfo(pkg).installingPackageName
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getInstallerPackageName(pkg)
-                }
-            } catch (_: Exception) {
+            val installerPkg = if (isSys && !includeSystemDetails) {
                 null
+            } else {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        pm.getInstallSourceInfo(pkg).installingPackageName
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getInstallerPackageName(pkg)
+                    }
+                } catch (_: Exception) {
+                    null
+                }
             }
 
             val sourceLabel = when {
                 isSys -> "System"
                 installerPkg == "com.android.vending" -> "Play Store"
+                installerPkg in officialStores -> "Official Store"
                 installerPkg.isNullOrBlank() -> "Sideloaded / Unknown"
                 else -> installerPkg
             }
@@ -642,7 +664,7 @@ suspend fun scanInstalledApps(context: Context): List<InstalledAppInfo> = withCo
             } catch (_: Exception) {
                 0L
             }
-            if (ssm != null) {
+            if (ssm != null && (!isSys || includeSystemDetails)) {
                 try {
                     val st = ssm.queryStatsForPackage(StorageManager.UUID_DEFAULT, pkg, Process.myUserHandle())
                     sizeBytes = st.appBytes + st.dataBytes + st.cacheBytes
@@ -650,31 +672,36 @@ suspend fun scanInstalledApps(context: Context): List<InstalledAppInfo> = withCo
                 }
             }
 
-            val pkgPerms = try {
-                val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
-                }
-                pi.requestedPermissions?.toSet() ?: emptySet()
-            } catch (_: Exception) {
+            val pkgPerms = if (isSys && !includeSystemDetails) {
                 emptySet()
+            } else {
+                try {
+                    val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
+                    }
+                    pi.requestedPermissions?.toSet() ?: emptySet()
+                } catch (_: Exception) {
+                    emptySet()
+                }
             }
 
             val foundSensitive = riskyPerms.filter { it.first in pkgPerms }.map { it.second }
             val reasons = mutableListOf<String>()
             var risk = 0
-            if (!isSys && sourceLabel == "Sideloaded / Unknown") {
+            val isVerifiedStore = isSys || sourceLabel == "Play Store" || sourceLabel == "Official Store"
+            if (!isVerifiedStore && sourceLabel == "Sideloaded / Unknown") {
                 reasons.add("Installed outside Google Play Store")
                 risk = 1
-            }
-            if (!isSys && "Screen Overlay" in foundSensitive && "Read SMS" in foundSensitive) {
-                reasons.add("Can read SMS & draw screen overlay")
-                risk = 2
-            } else if (!isSys && sourceLabel == "Sideloaded / Unknown" && "Install APKs" in foundSensitive) {
-                reasons.add("Unknown source with APK install permission")
-                risk = 2
+                if ("Screen Overlay" in foundSensitive && ("Read SMS" in foundSensitive || "Intercept SMS" in foundSensitive)) {
+                    reasons.add("Unverified APK with SMS + Screen Overlay")
+                    risk = 2
+                } else if ("Install APKs" in foundSensitive) {
+                    reasons.add("Unknown source with APK install permission")
+                    risk = 2
+                }
             }
 
             out.add(
@@ -728,6 +755,18 @@ fun formatBytes(b: Long): String {
     return "%.2f GB".format(gb)
 }
 
+fun formatHardwareTotalStorage(totalBytes: Long): String {
+    if (totalBytes <= 0L) return "0 GB"
+    val decimalGb = totalBytes / 1_000_000_000.0
+    val tiers = listOf(16, 32, 64, 128, 256, 512, 1024)
+    val matched = tiers.firstOrNull { t -> decimalGb >= t * 0.68 && decimalGb <= t * 1.06 }
+    return when {
+        matched == 1024 -> "1 TB"
+        matched != null -> "$matched GB"
+        else -> "%.0f GB".format(decimalGb)
+    }
+}
+
 fun rebuildDupGroupsAfterDelete(groups: List<DuplicateGroup>, deleted: Set<Uri>): List<DuplicateGroup> {
     return groups.mapNotNull { g ->
         val remaining = g.items.filterNot { it.uri in deleted }
@@ -763,7 +802,12 @@ suspend fun scanMediaStore(context: Context): List<PhoneItem> = withContext(Disp
 
     for ((uri, cat) in collections) {
         try {
-            context.contentResolver.query(uri, baseProj, null, null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
+            val cursor = try {
+                context.contentResolver.query(uri, baseProj, null, null, "${MediaStore.MediaColumns.SIZE} DESC")
+            } catch (_: Throwable) {
+                null
+            } ?: context.contentResolver.query(uri, baseProj, null, null, null)
+            cursor?.use { c ->
                 val idCol = c.getColumnIndex(MediaStore.MediaColumns._ID)
                 val nameCol = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                 val sizeCol = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
@@ -795,7 +839,12 @@ suspend fun scanMediaStore(context: Context): List<PhoneItem> = withContext(Disp
     }
     try {
         val filesUri = MediaStore.Files.getContentUri("external")
-        context.contentResolver.query(filesUri, baseProj, "${MediaStore.MediaColumns.SIZE} > 0", null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
+        val fCursor = try {
+            context.contentResolver.query(filesUri, baseProj, "${MediaStore.MediaColumns.SIZE} > 0", null, "${MediaStore.MediaColumns.SIZE} DESC")
+        } catch (_: Throwable) {
+            null
+        } ?: context.contentResolver.query(filesUri, baseProj, null, null, null)
+        fCursor?.use { c ->
             val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
             val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
             val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)

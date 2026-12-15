@@ -32,6 +32,13 @@
         <package android:name="com.facebook.orca" />
         <package android:name="com.instagram.android" />
         <package android:name="com.facebook.katana" />
+        <package android:name="com.google.android.gm" />
+        <package android:name="com.google.android.dialer" />
+        <package android:name="com.android.dialer" />
+        <package android:name="com.google.android.apps.nbu.files" />
+        <package android:name="com.coloros.filemanager" />
+        <package android:name="com.sec.android.app.myfiles" />
+        <package android:name="com.truecaller" />
     </queries>
 
     <application

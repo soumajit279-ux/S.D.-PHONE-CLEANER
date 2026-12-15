@@ -253,14 +253,14 @@ fun VirusRiskScreen(onBack: () -> Unit, onOpenStorage: () -> Unit, onOpenBoost: 
     LaunchedEffect(scanNonce) {
         scanning = true
         progressPct = 0
-        val loaded = scanInstalledApps(context)
+        val loaded = scanInstalledApps(context, includeSystemDetails = false)
         apps = loaded
-        val sample = loaded.take(28)
+        val sample = loaded.filter { !it.isSystem }.take(14)
         if (sample.isNotEmpty()) {
             sample.forEachIndexed { idx, app ->
                 currentAppName = app.appName
                 progressPct = (((idx + 1) * 100) / sample.size).coerceIn(1, 100)
-                delay(45)
+                delay(14)
             }
         }
         progressPct = 100
@@ -348,12 +348,15 @@ fun VirusRiskScreen(onBack: () -> Unit, onOpenStorage: () -> Unit, onOpenBoost: 
                         modifier = Modifier.fillMaxWidth().border(1.dp, if (app.riskScore == 2) DangerRed.copy(alpha = 0.5f) else BorderBlue, RoundedCornerShape(14.dp))
                     ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AppPackageIcon(app.packageName, app.appName, modifier = Modifier.size(36.dp))
+                            Spacer(Modifier.width(10.dp))
                             Icon(
                                 if (app.riskScore == 2) Icons.Rounded.Warning else Icons.Rounded.Info,
                                 contentDescription = null,
-                                tint = if (app.riskScore == 2) DangerRed else WarnAmber
+                                tint = if (app.riskScore == 2) DangerRed else WarnAmber,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(app.appName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 Text(
@@ -716,7 +719,7 @@ fun PaymentProtectionScreen(onBack: () -> Unit) {
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = if (isOn) SafeGreen else Color.Gray)
+                            AppPackageIcon(pkg, title, modifier = Modifier.size(36.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -1140,6 +1143,8 @@ fun AppManagementScreen(
                             modifier = Modifier.fillMaxWidth().border(1.dp, BorderBlue, RoundedCornerShape(14.dp))
                         ) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                AppPackageIcon(app.packageName, app.appName, modifier = Modifier.size(40.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(app.appName, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
@@ -1169,6 +1174,50 @@ fun AppManagementScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun AppPackageIcon(
+    packageName: String,
+    appName: String,
+    modifier: Modifier = Modifier.size(38.dp)
+) {
+    val context = LocalContext.current
+    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, key1 = packageName) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val drawable = context.packageManager.getApplicationIcon(packageName)
+                val out = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(out)
+                drawable.setBounds(0, 0, canvas.width, canvas.height)
+                drawable.draw(canvas)
+                out.asImageBitmap()
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    if (bmp != null) {
+        Image(
+            bitmap = bmp!!,
+            contentDescription = appName,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.clip(RoundedCornerShape(10.dp))
+        )
+    } else {
+        Box(
+            modifier = modifier.clip(RoundedCornerShape(10.dp)).background(SoftBlue),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                appName.trim().firstOrNull()?.uppercase() ?: "A",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp,
+                color = BrandBlue
+            )
         }
     }
 }
