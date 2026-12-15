@@ -1110,7 +1110,7 @@ fun SDPhoneCleanerApp() {
 
         AnimatedVisibility(
             visible = !updateCheckMessage.isNullOrBlank(),
-            enter = fadeIn(tween(220)) + slideInVertically { -it / 2 },
+            enter = fadeIn(tween(220)) + slideInVertically(initialOffsetY = { -it / 2 }),
             exit = fadeOut(tween(350)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -2153,7 +2153,7 @@ private fun RecentDeletedBackupDialog(
                     }
                 } else {
                     LazyColumn(modifier = Modifier.weight(1f, fill = false).heightIn(max = 330.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(items, key = { it.id }) { entry ->
+                        items(items = items, key = { it.id }) { entry ->
                             Surface(
                                 color = Color(0xFFF8FAFC),
                                 shape = RoundedCornerShape(12.dp),
