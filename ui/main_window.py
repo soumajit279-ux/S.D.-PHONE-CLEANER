@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Callable
 import psutil
@@ -53,6 +54,7 @@ from core.web_portal import PortalServerThread, create_windows_zip_bytes, make_q
 from ui.widgets import (
     CATEGORY_COLORS,
     DuplicateGroupCard,
+    LiveAuroraHero,
     PermissionDialog,
     PhonePortalDialog,
     StatCard,
@@ -338,6 +340,9 @@ class MainWindow(QMainWindow):
         title.setObjectName("SectionTitle")
         lay.addWidget(title)
 
+        self.aurora_hero = LiveAuroraHero(on_scan=self.start_scan)
+        lay.addWidget(self.aurora_hero)
+
         # Summary card + bar
         summary_card = QFrame()
         summary_card.setObjectName("Card")
@@ -374,18 +379,18 @@ class MainWindow(QMainWindow):
         grid.setSpacing(12)
         self.cat_cards: dict[FileCategory, StatCard] = {}
         positions = [
-            (FileCategory.PHOTOS, "📷  Photos", 0, 0),
-            (FileCategory.VIDEOS, "🎬  Videos", 0, 1),
-            (FileCategory.APKS, "📦  APKs (App Installers)", 0, 2),
-            (FileCategory.AUDIO, "🎵  Audio & Music", 1, 0),
-            (FileCategory.FILES, "📄  Files & Documents", 1, 1),
+            (FileCategory.PHOTOS, "📷  Photos", 0, 0, "Gallery"),
+            (FileCategory.VIDEOS, "🎬  Videos", 0, 1, "Media"),
+            (FileCategory.APKS, "📦  APKs (App Installers)", 0, 2, "Packages"),
+            (FileCategory.AUDIO, "🎵  Audio & Music", 1, 0, "Sound"),
+            (FileCategory.FILES, "📄  Files & Documents", 1, 1, "Docs"),
         ]
-        for cat, label_txt, r, c in positions:
-            card = StatCard(label_txt, "0 B", "0 files", accent=CATEGORY_COLORS[cat])
+        for cat, label_txt, r, c, badge_txt in positions:
+            card = StatCard(label_txt, "0 B", "0 files", accent=CATEGORY_COLORS[cat], badge=badge_txt)
             self.cat_cards[cat] = card
             grid.addWidget(card, r, c)
 
-        self.card_dups_summary = StatCard("♻️  Duplicates Found", "0 B", "0 duplicate groups", accent="#DC2626")
+        self.card_dups_summary = StatCard("♻️  Duplicates Found", "0 B", "0 duplicate groups", accent="#DC2626", badge="Reclaimable")
         grid.addWidget(self.card_dups_summary, 1, 2)
         lay.addLayout(grid)
 
@@ -815,8 +820,15 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText("Downloading & applying update from GitHub...")
         ok, msg = download_and_apply_update(self.pending_update.zip_url, app_root)
         if ok:
-            QMessageBox.information(self, "Update Complete", msg)
             self.update_banner.setVisible(False)
+            ans = QMessageBox.question(
+                self,
+                "Update Complete",
+                f"{msg}\n\nRestart S.D.PHONE CLEANER now to open the updated version?",
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                self.close()
+                os.execl(sys.executable, sys.executable, *sys.argv)
         else:
             QMessageBox.warning(self, "Update Failed", msg)
         self.lbl_status.setText(msg)
@@ -940,6 +952,13 @@ class MainWindow(QMainWindow):
         self.card_dups_summary.update_values(
             format_bytes(res.total_reclaimable_bytes),
             f"{total_groups} group(s) • Safe review",
+        )
+        reclaim_ratio = (res.total_reclaimable_bytes / max(1, res.total_bytes_scanned))
+        health_score = max(55, min(98, int(96 - reclaim_ratio * 35)))
+        self.aurora_hero.set_score_info(
+            health_score,
+            f"{res.target.name} • {format_bytes(res.total_bytes_scanned)} Analyzed",
+            f"{len(res.files)} files scanned • {format_bytes(res.total_reclaimable_bytes)} duplicates ready for safe permission review",
         )
 
     # ---------------- ALL DATA TABLE ----------------
@@ -1255,6 +1274,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._stop_media()
+        if hasattr(self, "aurora_hero"):
+            self.aurora_hero.stop_animation()
         if self.update_worker and self.update_worker.isRunning():
             self.update_worker.quit()
             self.update_worker.wait(800)

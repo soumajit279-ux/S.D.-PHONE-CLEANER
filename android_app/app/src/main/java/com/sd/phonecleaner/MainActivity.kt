@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -90,12 +91,15 @@ sealed class ActiveRoute {
 
 @Composable
 fun LiveTechBackground(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val lowRam = remember { isLowRamPhone(context) }
+    val wavePath = remember { Path() }
     val transition = rememberInfiniteTransition(label = "techBg")
     val phase by transition.animateFloat(
         initialValue = 0f,
         targetValue = (2f * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = LinearEasing),
+            animation = tween(durationMillis = if (lowRam) 16000 else 11000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "phase"
@@ -107,56 +111,71 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
 
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFFE7F0FF), Color(0xFFF4F8FF), Color(0xFFE0F2FE))
+                colors = listOf(Color(0xFFD9E8FF), Color(0xFFF3F8FF), Color(0xFFE0F2FE), Color(0xFFF8FAFF))
             )
         )
 
-        val step = 50f
-        var gx = step * 0.5f
-        while (gx < w) {
-            var gy = step * 0.5f
-            while (gy < h) {
-                drawCircle(
-                    color = BrandBlue.copy(alpha = 0.065f),
-                    radius = 2.2f,
-                    center = Offset(gx, gy)
-                )
-                gy += step
+        if (!lowRam) {
+            val step = 64f
+            var gx = step * 0.5f
+            while (gx < w) {
+                var gy = step * 0.5f
+                while (gy < h) {
+                    drawCircle(
+                        color = BrandBlue.copy(alpha = 0.055f),
+                        radius = 2.0f,
+                        center = Offset(gx, gy)
+                    )
+                    gy += step
+                }
+                gx += step
             }
-            gx += step
         }
 
-        val orb1 = Offset(w * (0.20f + 0.14f * cos(phase)), h * (0.16f + 0.08f * sin(phase)))
+        val waveCount = if (lowRam) 2 else 3
+        val waveConfigs = listOf(
+            Triple(h * 0.19f, 48f, BrandBlue.copy(alpha = 0.14f)),
+            Triple(h * 0.50f, 40f, CyanGlow.copy(alpha = 0.12f)),
+            Triple(h * 0.80f, 34f, SkyBlue.copy(alpha = 0.10f))
+        )
+        for (idx in 0 until waveCount) {
+            val (baseY, amp, tint) = waveConfigs[idx]
+            val dir = if (idx % 2 == 0) 1f else -1f
+            wavePath.reset()
+            wavePath.moveTo(0f, baseY)
+            var x = 0f
+            val stepPx = if (lowRam) 48f else 28f
+            while (x <= w + stepPx) {
+                val y = baseY + amp * sin((x / w) * 2.4f * PI.toFloat() + phase * dir + idx)
+                wavePath.lineTo(x, y)
+                x += stepPx
+            }
+            wavePath.lineTo(w, h)
+            wavePath.lineTo(0f, h)
+            wavePath.close()
+            drawPath(wavePath, color = tint)
+        }
+
+        val orb1 = Offset(w * (0.18f + 0.14f * cos(phase)), h * (0.14f + 0.07f * sin(phase)))
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(BrandBlue.copy(alpha = 0.24f), Color.Transparent),
+                colors = listOf(BrandBlue.copy(alpha = 0.28f), Color.Transparent),
                 center = orb1,
-                radius = w * 0.65f
+                radius = w * 0.60f
             ),
-            radius = w * 0.65f,
+            radius = w * 0.60f,
             center = orb1
         )
 
-        val orb2 = Offset(w * (0.84f + 0.12f * sin(phase * 1.2f)), h * (0.50f + 0.09f * cos(phase)))
+        val orb2 = Offset(w * (0.86f + 0.11f * sin(phase * 1.25f)), h * (0.45f + 0.08f * cos(phase)))
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(CyanGlow.copy(alpha = 0.22f), Color.Transparent),
+                colors = listOf(CyanGlow.copy(alpha = 0.24f), Color.Transparent),
                 center = orb2,
-                radius = w * 0.58f
+                radius = w * 0.54f
             ),
-            radius = w * 0.58f,
+            radius = w * 0.54f,
             center = orb2
-        )
-
-        val orb3 = Offset(w * (0.35f + 0.14f * sin(phase * 0.8f)), h * (0.86f + 0.06f * cos(phase * 1.3f)))
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(SkyBlue.copy(alpha = 0.18f), Color.Transparent),
-                center = orb3,
-                radius = w * 0.50f
-            ),
-            radius = w * 0.50f,
-            center = orb3
         )
     }
 }
@@ -721,28 +740,41 @@ private fun OverviewHubScreen(
             }
         }
 
-        // Hero Score & Storage Card
+        // Hero Score & Storage Card with live orbital sweep
+        val radarSpin = rememberInfiniteTransition(label = "radar").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Restart),
+            label = "radarSpin"
+        )
         Card(
-            shape = RoundedCornerShape(22.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
+            shape = RoundedCornerShape(24.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.linearGradient(listOf(DeepBlue, BrandBlue, CyanGlow)))
+                    .background(Brush.linearGradient(listOf(Color(0xFF0A429E), DeepBlue, BrandBlue, SkyBlue)))
                     .padding(18.dp)
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Box(modifier = Modifier.size(100.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(106.dp), contentAlignment = Alignment.Center) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 drawArc(
-                                    color = Color.White.copy(alpha = 0.26f),
+                                    color = Color.White.copy(alpha = 0.22f),
                                     startAngle = -90f,
                                     sweepAngle = 360f,
                                     useCenter = false,
                                     style = Stroke(width = 18f, cap = StrokeCap.Round)
+                                )
+                                drawArc(
+                                    color = Color(0xFF38BDF8).copy(alpha = 0.55f),
+                                    startAngle = radarSpin.value,
+                                    sweepAngle = 85f,
+                                    useCenter = false,
+                                    style = Stroke(width = 6f, cap = StrokeCap.Round)
                                 )
                                 drawArc(
                                     color = Color.White,
@@ -753,7 +785,7 @@ private fun OverviewHubScreen(
                                 )
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("$scorePts", fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = Color.White)
+                                Text("$scorePts", fontWeight = FontWeight.ExtraBold, fontSize = 27.sp, color = Color.White)
                                 Text("pts", fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold)
                             }
                         }
@@ -817,11 +849,12 @@ private fun OverviewHubScreen(
             }
         }
 
-        // 2x2 Core Hub Cards
+        // 2x2 Core Hub Cards with Pastel Icon Tiles & Micro-Badges
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             HubCard(
                 title = "Storage cleanup",
                 subtitle = "${formatBytes(deviceSpace.usedBytes)} / ${formatBytes(deviceSpace.totalBytes)}",
+                badge = "Fast Clean",
                 icon = Icons.Rounded.CleaningServices,
                 tint = BrandBlue,
                 modifier = Modifier.weight(1f),
@@ -830,6 +863,7 @@ private fun OverviewHubScreen(
             HubCard(
                 title = "Viruses & risks",
                 subtitle = "Scan third-party APKs",
+                badge = "Shielded",
                 icon = Icons.Rounded.GppGood,
                 tint = SafeGreen,
                 modifier = Modifier.weight(1f),
@@ -840,6 +874,7 @@ private fun OverviewHubScreen(
             HubCard(
                 title = "System boost",
                 subtitle = "Improve RAM & speed",
+                badge = "Live RAM",
                 icon = Icons.Rounded.RocketLaunch,
                 tint = SkyBlue,
                 modifier = Modifier.weight(1f),
@@ -848,6 +883,7 @@ private fun OverviewHubScreen(
             HubCard(
                 title = "App management",
                 subtitle = "Data, sources & size",
+                badge = "Control",
                 icon = Icons.Rounded.Apps,
                 tint = Color(0xFF6366F1),
                 modifier = Modifier.weight(1f),
@@ -911,28 +947,48 @@ private fun OverviewHubScreen(
 private fun HubCard(
     title: String,
     subtitle: String,
+    badge: String,
     icon: ImageVector,
     tint: Color,
     modifier: Modifier,
     onClick: () -> Unit
 ) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = GlassWhite),
-        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.96f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        shape = RoundedCornerShape(20.dp),
         modifier = modifier
-            .border(1.dp, BorderBlue, RoundedCornerShape(18.dp))
+            .border(1.dp, BorderBlue, RoundedCornerShape(20.dp))
             .clickable { onClick() }
     ) {
         Column(Modifier.padding(14.dp)) {
-            Box(
-                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(tint.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+                }
+                Surface(color = tint.copy(alpha = 0.12f), shape = RoundedCornerShape(999.dp)) {
+                    Text(
+                        badge,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = tint,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
             Spacer(Modifier.height(10.dp))
             Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF0F172A), maxLines = 1)
             Text(subtitle, fontSize = 11.sp, color = Color(0xFF64748B), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(8.dp))
+            Surface(color = SoftBlue, shape = RoundedCornerShape(999.dp)) {
+                Text("Open →", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = DeepBlue, modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+            }
         }
     }
 }
@@ -962,17 +1018,24 @@ fun ToolIconFor(tool: ToolId): ImageVector {
 
 @Composable
 private fun ToolPillCard(tool: ToolId, modifier: Modifier, onClick: () -> Unit) {
-    Surface(
-        color = GlassWhite,
-        shape = RoundedCornerShape(14.dp),
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.96f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier = modifier
-            .border(1.dp, BorderBlue, RoundedCornerShape(14.dp))
+            .border(1.dp, BorderBlue, RoundedCornerShape(16.dp))
             .clickable { onClick() }
     ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(ToolIconFor(tool), contentDescription = null, tint = BrandBlue, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(tool.title, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = Color(0xFF0F172A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.padding(horizontal = 11.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(SoftBlue),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(ToolIconFor(tool), contentDescription = null, tint = BrandBlue, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.width(9.dp))
+            Text(tool.title, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFF0F172A), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(16.dp))
         }
     }
 }

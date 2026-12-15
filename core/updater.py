@@ -5,12 +5,13 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 import requests
 
-APP_VERSION = "4.0.0"
+APP_VERSION = "4.1.0"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
 
@@ -36,7 +37,12 @@ def _parse_semver(v: str) -> tuple[int, ...]:
 def check_windows_update(current_version: str = APP_VERSION, timeout: int = 6) -> WinUpdateInfo | None:
     """Return WinUpdateInfo if GitHub main has a newer version, else None."""
     try:
-        resp = requests.get(VERSION_JSON_URL, timeout=timeout, headers={"User-Agent": "SD-PHONE-CLEANER"})
+        cache_bust = f"{VERSION_JSON_URL}?cb={int(time.time())}"
+        resp = requests.get(
+            cache_bust,
+            timeout=timeout,
+            headers={"User-Agent": "SD-PHONE-CLEANER", "Cache-Control": "no-cache"},
+        )
         if resp.status_code != 200:
             return None
         data = resp.json()

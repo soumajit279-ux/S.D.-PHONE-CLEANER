@@ -47,4 +47,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete v1.0 --yes 2>/dev/null || true
-          gh release create v1.0 SD_PHONE_CLEANER.apk --title "S.D.PHONE CLEANER v4.0 (Build #${{ github.run_number }})" --notes "BUILD:${{ github.run_number }} | S.D.PHONE CLEANER v4.0 Android APK release."
+          gh release create v1.0 SD_PHONE_CLEANER.apk --title "S.D.PHONE CLEANER v4.1 (Build #${{ github.run_number }})" --notes "BUILD:${{ github.run_number }} | S.D.PHONE CLEANER v4.1 Live-Tech Android APK."

@@ -149,8 +149,21 @@ private const val KEY_MED_BLOOD = "med_blood"
 private const val KEY_MED_CONTACT = "med_contact"
 private const val KEY_MED_NOTES = "med_notes"
 
+private const val VERSION_JSON_RAW_URL =
+    "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 private const val GITHUB_LATEST_RELEASE_API =
     "https://api.github.com/repos/soumajit279-ux/S.D.-PHONE-CLEANER/releases/latest"
+
+fun isLowRamPhone(context: Context): Boolean {
+    return try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        am.isLowRamDevice || mi.totalMem <= 1_800_000_000L
+    } catch (_: Exception) {
+        false
+    }
+}
 
 fun loadPinnedTools(context: Context): List<ToolId> {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -286,16 +299,18 @@ fun requestUninstallApp(context: Context, pkg: String) {
 }
 
 fun readDeviceSpace(context: Context): DeviceSpaceInfo {
-    try {
-        val ssm = context.getSystemService(StorageStatsManager::class.java)
-        if (ssm != null) {
-            val total = ssm.getTotalBytes(StorageManager.UUID_DEFAULT)
-            val free = ssm.getFreeBytes(StorageManager.UUID_DEFAULT)
-            if (total > 0L) {
-                return DeviceSpaceInfo(totalBytes = total, freeBytes = free, usedBytes = (total - free).coerceAtLeast(0L))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        try {
+            val ssm = context.getSystemService(StorageStatsManager::class.java)
+            if (ssm != null) {
+                val total = ssm.getTotalBytes(StorageManager.UUID_DEFAULT)
+                val free = ssm.getFreeBytes(StorageManager.UUID_DEFAULT)
+                if (total > 0L) {
+                    return DeviceSpaceInfo(totalBytes = total, freeBytes = free, usedBytes = (total - free).coerceAtLeast(0L))
+                }
             }
+        } catch (_: Exception) {
         }
-    } catch (_: Exception) {
     }
     return try {
         val stat = StatFs(Environment.getDataDirectory().path)
@@ -729,16 +744,21 @@ suspend fun scanMediaStore(context: Context): List<PhoneItem> = withContext(Disp
 }
 
 private fun computeDHash64(context: Context, uri: Uri): Long? {
+    var bmp: Bitmap? = null
+    var scaled: Bitmap? = null
     return try {
-        val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            context.contentResolver.loadThumbnail(uri, Size(96, 96), null)
+        bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            context.contentResolver.loadThumbnail(uri, Size(64, 64), null)
         } else {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = 12
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
                 BitmapFactory.decodeStream(stream, null, opts)
             }
         } ?: return null
-        val scaled = Bitmap.createScaledBitmap(bmp, 9, 8, true)
+        scaled = Bitmap.createScaledBitmap(bmp, 9, 8, true)
         var hash = 0L
         var bit = 0
         for (y in 0 until 8) {
@@ -754,25 +774,29 @@ private fun computeDHash64(context: Context, uri: Uri): Long? {
         hash
     } catch (_: Exception) {
         null
+    } finally {
+        try { if (scaled != null && scaled != bmp) scaled.recycle() } catch (_: Exception) {}
+        try { bmp?.recycle() } catch (_: Exception) {}
     }
 }
 
 suspend fun findAllDuplicates(context: Context, items: List<PhoneItem>): List<DuplicateGroup> =
     withContext(Dispatchers.IO) {
+        val lowRam = isLowRamPhone(context)
         val result = mutableListOf<DuplicateGroup>()
         val exactMatched = HashSet<String>()
 
         val bySize = items.filter { it.sizeBytes > 0 }.groupBy { it.sizeBytes }.values.filter { it.size >= 2 }
         val byHash = mutableMapOf<String, MutableList<PhoneItem>>()
+        val readBuf = ByteArray(if (lowRam) 16384 else 32768)
         for (grp in bySize) {
             for (item in grp) {
                 try {
                     val digest = MessageDigest.getInstance("SHA-256")
                     context.contentResolver.openInputStream(item.uri)?.use { stream ->
-                        val buf = ByteArray(65536)
                         var read: Int
-                        while (stream.read(buf).also { read = it } != -1) {
-                            digest.update(buf, 0, read)
+                        while (stream.read(readBuf).also { read = it } != -1) {
+                            digest.update(readBuf, 0, read)
                         }
                     }
                     val hex = digest.digest().joinToString("") { "%02x".format(it) }
@@ -791,7 +815,8 @@ suspend fun findAllDuplicates(context: Context, items: List<PhoneItem>): List<Du
             }
         }
 
-        val photoPool = items.filter { it.category == "Photos" && it.uri.toString() !in exactMatched }.take(250)
+        val photoLimit = if (lowRam) 120 else 250
+        val photoPool = items.filter { it.category == "Photos" && it.uri.toString() !in exactMatched }.take(photoLimit)
         val dhashed = photoPool.mapNotNull { p -> computeDHash64(context, p.uri)?.let { p to it } }
         val visited = HashSet<Int>()
         var simIdx = 1
@@ -820,6 +845,34 @@ suspend fun findAllDuplicates(context: Context, items: List<PhoneItem>): List<Du
     }
 
 suspend fun checkLatestRelease(currentBuild: Int): UpdateInfo? = withContext(Dispatchers.IO) {
+    // 1. Primary: Cache-busted version.json on raw.githubusercontent.com (zero REST API rate limit)
+    try {
+        val rawConn = (URL("$VERSION_JSON_RAW_URL?cb=${System.currentTimeMillis()}").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5000
+            readTimeout = 5000
+            setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("User-Agent", "SD-PHONE-CLEANER")
+        }
+        if (rawConn.responseCode == 200) {
+            val vJson = JSONObject(rawConn.inputStream.bufferedReader().use { it.readText() })
+            val remoteBuild = vJson.optInt("android_build", 0)
+            val apkUrl = vJson.optString("apk_url", "")
+            if (remoteBuild > currentBuild && apkUrl.isNotBlank()) {
+                return@withContext UpdateInfo(
+                    latestBuild = remoteBuild,
+                    title = vJson.optString("title", "S.D.PHONE CLEANER Update"),
+                    downloadUrl = apkUrl
+                )
+            }
+            if (remoteBuild in 1..currentBuild) {
+                return@withContext null
+            }
+        }
+    } catch (_: Exception) {
+    }
+
+    // 2. Fallback: GitHub Releases API
     try {
         val conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"

@@ -8,18 +8,32 @@ android {
     namespace = "com.sd.phonecleaner"
     compileSdk = 35
 
+    signingConfigs {
+        create("sdshared") {
+            storeFile = file("sd_release.p12")
+            storePassword = System.getenv("SD_STORE_PW") ?: "sdcleaner123"
+            keyAlias = "sdcleaner"
+            keyPassword = System.getenv("SD_KEY_PW") ?: "sdcleaner123"
+            storeType = "PKCS12"
+        }
+    }
+
     defaultConfig {
         applicationId = "com.sd.phonecleaner"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "4.0.0"
+        versionCode = 6
+        versionName = "4.1.0"
         val ciBuild = (project.findProperty("ciBuildNumber") as String?)?.toIntOrNull() ?: 1
         buildConfigField("int", "CI_BUILD_NUMBER", "$ciBuild")
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("sdshared")
+        }
         release {
+            signingConfig = signingConfigs.getByName("sdshared")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

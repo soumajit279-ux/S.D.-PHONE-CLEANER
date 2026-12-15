@@ -1,6 +1,9 @@
 {
-  "version": "4.0.0",
-  "title": "S.D.PHONE CLEANER v4.0",
-  "notes": "Social Media Cleaners (WhatsApp, Messenger, Instagram, Facebook), Viruses & Risks Scan, System Boost, SD Engine, Payment Protection, Battery & Data Usage, Customizable Tools & Windows 11 Auto-Update.",
-  "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
+  "version": "4.1.0",
+  "android_build": 9,
+  "android_version": "4.1.0",
+  "title": "S.D.PHONE CLEANER v4.1.0 — Live Aurora UI & In-App Installer",
+  "notes": "Animated Blue & White Live-Wallpaper UI, Card Badges, True mAh Battery Health, Video/Audio/PDF Preview & Seamless In-App Auto-Update.",
+  "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk"
 }

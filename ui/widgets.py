@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Callable
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QPainter, QPixmap
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -33,36 +34,180 @@ CATEGORY_COLORS = {
 
 
 class StatCard(QFrame):
-    """Clean white card with blue accent metric."""
+    """Elevated Blue & White card with pastel icon tile, micro badge & metric."""
 
-    def __init__(self, title: str, value: str = "0 B", subtitle: str = "0 items", accent: str = "#1A73E8") -> None:
+    def __init__(
+        self,
+        title: str,
+        value: str = "0 B",
+        subtitle: str = "0 items",
+        accent: str = "#1A73E8",
+        badge: str = "",
+        icon_char: str = "",
+    ) -> None:
         super().__init__()
         self.setObjectName("Card")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(4)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(14, 14, 14, 14)
+        outer.setSpacing(12)
+
+        # Split emoji icon if present cleanly
+        parts = title.split("  ", 1)
+        tile_glyph = icon_char or (parts[0] if len(parts) == 2 else "●")
+        clean_title = parts[1] if len(parts) == 2 else title
+
+        tile = QLabel(tile_glyph)
+        tile.setFixedSize(46, 46)
+        tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        tile.setStyleSheet(
+            f"background: {accent}1F; color: {accent}; border-radius: 13px; "
+            f"font-size: 20px; border: 1px solid {accent}33;"
+        )
+        outer.addWidget(tile)
+
+        layout = QVBoxLayout()
+        layout.setSpacing(3)
 
         top_row = QHBoxLayout()
-        dot = QLabel("●")
-        dot.setStyleSheet(f"color: {accent}; font-size: 12px;")
-        lbl_title = QLabel(title)
-        lbl_title.setStyleSheet("color: #475569; font-weight: 600; font-size: 12px;")
-        top_row.addWidget(dot)
+        lbl_title = QLabel(clean_title)
+        lbl_title.setStyleSheet("color: #0F172A; font-weight: 700; font-size: 13px;")
         top_row.addWidget(lbl_title)
         top_row.addStretch()
+        if badge:
+            lbl_badge = QLabel(badge)
+            lbl_badge.setStyleSheet(
+                f"background: {accent}1A; color: {accent}; border-radius: 9px; "
+                "padding: 2px 8px; font-size: 10px; font-weight: 700;"
+            )
+            top_row.addWidget(lbl_badge)
 
         self.lbl_value = QLabel(value)
-        self.lbl_value.setStyleSheet("color: #0B57D0; font-size: 20px; font-weight: 800;")
+        self.lbl_value.setStyleSheet("color: #0B57D0; font-size: 19px; font-weight: 800;")
         self.lbl_sub = QLabel(subtitle)
         self.lbl_sub.setObjectName("MutedText")
 
         layout.addLayout(top_row)
         layout.addWidget(self.lbl_value)
         layout.addWidget(self.lbl_sub)
+        outer.addLayout(layout, 1)
 
     def update_values(self, value: str, subtitle: str) -> None:
         self.lbl_value.setText(value)
         self.lbl_sub.setText(subtitle)
+
+
+class LiveAuroraHero(QFrame):
+    """Animated Live-Wallpaper cyber-aurora banner with orbital score meter."""
+
+    def __init__(self, on_scan: Callable[[], None] | None = None) -> None:
+        super().__init__()
+        self.setMinimumHeight(112)
+        self.setMaximumHeight(118)
+        self._phase = 0.0
+        self._score = 92
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            self._timer.start(45)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(20, 14, 20, 14)
+        lay.setSpacing(16)
+
+        self.lbl_ring_spacer = QLabel("")
+        self.lbl_ring_spacer.setFixedSize(84, 84)
+        lay.addWidget(self.lbl_ring_spacer)
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(3)
+        self.lbl_hero_title = QLabel("S.D.PHONE CLEANER — Live System Shield Active")
+        self.lbl_hero_title.setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: 800; background: transparent;")
+        self.lbl_hero_sub = QLabel("Animated Live Engine • Smart Duplicate & Social Media Cleanup • Explicit Permission Gate")
+        self.lbl_hero_sub.setStyleSheet("color: #DBEAFE; font-size: 12px; font-weight: 600; background: transparent;")
+        text_col.addStretch()
+        text_col.addWidget(self.lbl_hero_title)
+        text_col.addWidget(self.lbl_hero_sub)
+        text_col.addStretch()
+        lay.addLayout(text_col, 1)
+
+        if on_scan is not None:
+            btn = QPushButton("⚡ Smart Optimise")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(
+                "QPushButton { background: #FFFFFF; color: #0B57D0; border: none; border-radius: 18px; "
+                "padding: 9px 18px; font-weight: 800; font-size: 13px; }"
+                "QPushButton:hover { background: #EFF6FF; }"
+            )
+            btn.clicked.connect(on_scan)
+            lay.addWidget(btn)
+
+    def _tick(self) -> None:
+        self._phase = (self._phase + 0.09) % (2.0 * math.pi)
+        self.update()
+
+    def set_score_info(self, score: int, title: str, sub: str) -> None:
+        self._score = max(10, min(100, score))
+        self.lbl_hero_title.setText(title)
+        self.lbl_hero_sub.setText(sub)
+        self.update()
+
+    def stop_animation(self) -> None:
+        if self._timer.isActive():
+            self._timer.stop()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self.rect()
+
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(0, 0, r.width(), r.height(), 18, 18)
+        p.setClipPath(clip_path)
+
+        grad = QLinearGradient(0, 0, r.width(), r.height())
+        grad.setColorAt(0.0, QColor("#093A8E"))
+        grad.setColorAt(0.55, QColor("#1A73E8"))
+        grad.setColorAt(1.0, QColor("#0EA5E9"))
+        p.fillRect(r, grad)
+
+        # Flowing aurora waves
+        for idx, (amp, base_y, alpha) in enumerate([(14, r.height() * 0.65, 36), (10, r.height() * 0.42, 26)]):
+            wave = QPainterPath()
+            wave.moveTo(0, base_y)
+            for x in range(0, r.width() + 24, 24):
+                y = base_y + amp * math.sin((x / max(1, r.width())) * 5.0 + self._phase * (1 if idx == 0 else -1))
+                wave.lineTo(x, y)
+            wave.lineTo(r.width(), r.height())
+            wave.lineTo(0, r.height())
+            wave.closeSubpath()
+            p.fillPath(wave, QColor(255, 255, 255, alpha))
+
+        # Orbital Health Ring on left spacer
+        cx = 20 + 42
+        cy = r.height() // 2
+        radius = 32
+        p.setPen(QPen(QColor(255, 255, 255, 65), 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawEllipse(cx - radius, cy - radius, radius * 2, radius * 2)
+
+        span = int((self._score / 100.0) * 360 * 16)
+        p.setPen(QPen(QColor("#FFFFFF"), 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(cx - radius, cy - radius, radius * 2, radius * 2, 90 * 16, -span)
+
+        # Animated orbital radar sweep
+        sweep_start = int(((-self._phase * 180.0 / math.pi) % 360) * 16)
+        p.setPen(QPen(QColor("#7DD3FC"), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(cx - radius - 6, cy - radius - 6, (radius + 6) * 2, (radius + 6) * 2, sweep_start, 70 * 16)
+
+        p.setPen(QColor("#FFFFFF"))
+        f = p.font()
+        f.setPointSize(14)
+        f.setBold(True)
+        p.setFont(f)
+        p.drawText(cx - 28, cy - 12, 56, 24, Qt.AlignmentFlag.AlignCenter, f"{self._score}")
+        f.setPointSize(8)
+        f.setBold(False)
+        p.setFont(f)
+        p.drawText(cx - 28, cy + 7, 56, 16, Qt.AlignmentFlag.AlignCenter, "PTS")
 
 
 class StorageBreakdownBar(QWidget):
