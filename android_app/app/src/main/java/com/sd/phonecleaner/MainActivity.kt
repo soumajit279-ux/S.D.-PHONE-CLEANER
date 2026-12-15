@@ -795,15 +795,17 @@ private fun OverviewHubScreen(
         )
         Card(
             shape = RoundedCornerShape(24.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-            modifier = Modifier.fillMaxWidth()
+            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.5.dp, Color(0xFF38BDF8).copy(alpha = 0.72f), RoundedCornerShape(24.dp))
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.linearGradient(listOf(Color(0xFF0A429E), DeepBlue, BrandBlue, SkyBlue)))
+                    .background(Brush.linearGradient(listOf(Color(0xFF041533), Color(0xFF0A2D6E), BrandBlue, SkyBlue)))
             ) {
-                // Floating 3D tech glow capsules inside Hero Banner
+                // Floating 3D tech glow capsules inside JARVIS Hero Banner
                 val floatOffset = (radarSpin.value / 360f) * 2f * PI.toFloat()
                 listOf(
                     Triple(Icons.Rounded.Security, 0.78f, 0.16f),
@@ -821,41 +823,63 @@ private fun OverviewHubScreen(
                             .size(34.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.14f))
-                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                            .border(1.dp, Color(0xFF7DD3FC).copy(alpha = 0.5f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(ic, contentDescription = null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(18.dp))
+                        Icon(ic, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
                     }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Box(modifier = Modifier.size(106.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(112.dp), contentAlignment = Alignment.Center) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
+                                val rOuter = size.minDimension / 2f - 4f
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                // JARVIS degree ticks
+                                for (deg in 0 until 360 step 20) {
+                                    val rad = ((deg + radarSpin.value * 0.3f) * PI / 180.0).toFloat()
+                                    drawLine(
+                                        color = Color(0xFF7DD3FC).copy(alpha = 0.45f),
+                                        start = Offset(cx + (rOuter - 5f) * cos(rad), cy + (rOuter - 5f) * sin(rad)),
+                                        end = Offset(cx + rOuter * cos(rad), cy + rOuter * sin(rad)),
+                                        strokeWidth = 2f
+                                    )
+                                }
                                 drawArc(
-                                    color = Color.White.copy(alpha = 0.22f),
+                                    color = Color.White.copy(alpha = 0.20f),
                                     startAngle = -90f,
                                     sweepAngle = 360f,
                                     useCenter = false,
-                                    style = Stroke(width = 18f, cap = StrokeCap.Round)
+                                    style = Stroke(width = 16f, cap = StrokeCap.Round)
                                 )
+                                // Counter-rotating cyan JARVIS HUD arc
                                 drawArc(
-                                    color = Color(0xFF38BDF8).copy(alpha = 0.55f),
-                                    startAngle = radarSpin.value,
-                                    sweepAngle = 85f,
+                                    color = Color(0xFF38BDF8).copy(alpha = 0.78f),
+                                    startAngle = -radarSpin.value * 1.4f,
+                                    sweepAngle = 110f,
                                     useCenter = false,
-                                    style = Stroke(width = 6f, cap = StrokeCap.Round)
+                                    style = Stroke(width = 5f, cap = StrokeCap.Round)
+                                )
+                                // Clockwise outer JARVIS arc
+                                drawArc(
+                                    color = Color(0xFFBAE6FD).copy(alpha = 0.8f),
+                                    startAngle = radarSpin.value,
+                                    sweepAngle = 70f,
+                                    useCenter = false,
+                                    style = Stroke(width = 4f, cap = StrokeCap.Round)
                                 )
                                 drawArc(
                                     color = Color.White,
                                     startAngle = -90f,
                                     sweepAngle = 360f * (scorePts / 100f),
                                     useCenter = false,
-                                    style = Stroke(width = 18f, cap = StrokeCap.Round)
+                                    style = Stroke(width = 16f, cap = StrokeCap.Round)
                                 )
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("$scorePts", fontWeight = FontWeight.ExtraBold, fontSize = 27.sp, color = Color.White)
-                                Text("pts", fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold)
+                                Text("HUD", fontSize = 10.sp, color = Color(0xFF7DD3FC), fontWeight = FontWeight.ExtraBold)
                             }
                         }
                         Spacer(Modifier.width(16.dp))

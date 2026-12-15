@@ -34,17 +34,24 @@ jobs:
         working-directory: android_app
         run: gradle assembleDebug --no-daemon -PciBuildNumber=${{ github.run_number }}
 
-      - name: Rename APK for Sharing
-        run: cp android_app/app/build/outputs/apk/debug/app-debug.apk SD_PHONE_CLEANER.apk
+      - name: Rename APK & Archive Windows Portable ZIP
+        run: |
+          APP_VER=$(python3 -c "import json; print(json.load(open('version.json'))['version'])")
+          echo "APP_VER=$APP_VER" >> $GITHUB_ENV
+          cp android_app/app/build/outputs/apk/debug/app-debug.apk SD_PHONE_CLEANER.apk
+          cp android_app/app/build/outputs/apk/debug/app-debug.apk "SD_PHONE_CLEANER_v${APP_VER}.apk"
+          zip -r "SD_PHONE_CLEANER_Windows11_v${APP_VER}.zip" app.py Launch_SD_Phone_Cleaner.bat requirements.txt version.json assets core ui
 
       - uses: actions/upload-artifact@v4
         with:
           name: SD-PHONE-CLEANER-Android-APK
           path: SD_PHONE_CLEANER.apk
 
-      - name: Publish Direct Download Link (GitHub Release)
+      - name: Publish Versioned Archive & Direct Download Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete v1.0 --yes 2>/dev/null || true
-          gh release create v1.0 SD_PHONE_CLEANER.apk --title "S.D.PHONE CLEANER v4.2 (Build #${{ github.run_number }})" --notes "BUILD:${{ github.run_number }} | S.D.PHONE CLEANER v4.2 3D Floating Parallax Android APK."
+          gh release create v1.0 SD_PHONE_CLEANER.apk "SD_PHONE_CLEANER_Windows11_v${APP_VER}.zip" --title "S.D.PHONE CLEANER v${APP_VER} (Latest • Build #${{ github.run_number }})" --notes "BUILD:${{ github.run_number }} | Latest S.D.PHONE CLEANER v${APP_VER} for Android & Windows 11."
+          gh release delete "v${APP_VER}" --yes 2>/dev/null || true
+          gh release create "v${APP_VER}" "SD_PHONE_CLEANER_v${APP_VER}.apk" SD_PHONE_CLEANER.apk "SD_PHONE_CLEANER_Windows11_v${APP_VER}.zip" --title "S.D.PHONE CLEANER v${APP_VER} (Build #${{ github.run_number }})" --notes "BUILD:${{ github.run_number }} | Archived version v${APP_VER} for Android & Windows 11."

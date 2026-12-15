@@ -54,12 +54,15 @@ from core.web_portal import PortalServerThread, create_windows_zip_bytes, make_q
 from ui.widgets import (
     CATEGORY_COLORS,
     DuplicateGroupCard,
+    JarvisHudPanel,
     LiveAuroraHero,
     PermissionDialog,
     PhonePortalDialog,
     StatCard,
     StorageBreakdownBar,
 )
+
+ANDROID_APK_DOWNLOAD_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk"
 
 
 class ScanWorker(QThread):
@@ -214,6 +217,9 @@ class MainWindow(QMainWindow):
             side_lay.addWidget(btn)
             self.nav_buttons.append(btn)
 
+        side_lay.addSpacing(8)
+        self.jarvis_sidebar = JarvisHudPanel(compact=True)
+        side_lay.addWidget(self.jarvis_sidebar)
         side_lay.addStretch()
 
         trust_box = QFrame()
@@ -751,6 +757,37 @@ class MainWindow(QMainWindow):
         sc_lay.addLayout(btn_row)
         lay.addWidget(sec_card)
 
+        # JARVIS Cyber-HUD Telemetry + Scannable Direct Android APK QR Code Card
+        hud_qr_row = QHBoxLayout()
+        hud_qr_row.setSpacing(12)
+
+        self.jarvis_safety = JarvisHudPanel(compact=False)
+        hud_qr_row.addWidget(self.jarvis_safety, 2)
+
+        qr_card = QFrame()
+        qr_card.setObjectName("Card")
+        qr_card.setFixedWidth(250)
+        qc_lay = QVBoxLayout(qr_card)
+        qc_lay.setContentsMargins(12, 12, 12, 12)
+        qc_lay.setSpacing(6)
+        qc_title = QLabel("📲 Scan for Android APK")
+        qc_title.setStyleSheet("color: #0B57D0; font-weight: 800; font-size: 13px;")
+        qc_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        qc_img = QLabel()
+        qc_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        apk_qr_pix = QPixmap()
+        apk_qr_pix.loadFromData(make_qr_png_bytes(ANDROID_APK_DOWNLOAD_URL))
+        if not apk_qr_pix.isNull():
+            qc_img.setPixmap(apk_qr_pix.scaled(140, 140, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        qc_sub = QLabel(f"Direct v{APP_VERSION} APK Download\n(Works on Wi-Fi or Mobile Data)")
+        qc_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        qc_sub.setStyleSheet("color: #475569; font-size: 11px;")
+        qc_lay.addWidget(qc_title)
+        qc_lay.addWidget(qc_img)
+        qc_lay.addWidget(qc_sub)
+        hud_qr_row.addWidget(qr_card, 1)
+        lay.addLayout(hud_qr_row)
+
         log_title = QLabel("Permission & Deletion Audit Log")
         log_title.setStyleSheet("font-weight: 700; font-size: 14px; color: #0F172A;")
         lay.addWidget(log_title)
@@ -758,6 +795,7 @@ class MainWindow(QMainWindow):
         self.table_audit = QTableWidget(0, 5)
         self.table_audit.setHorizontalHeaderLabels(["Timestamp", "Requested", "Deleted", "Freed Space", "Mode"])
         self.table_audit.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table_audit.setMinimumHeight(110)
         lay.addWidget(self.table_audit, 1)
         return page
 
@@ -1246,11 +1284,14 @@ class MainWindow(QMainWindow):
         phone_url = self.portal.start()
         win_url = self.portal.windows_download_url
         qr_bytes = make_qr_png_bytes(phone_url)
+        apk_qr_bytes = make_qr_png_bytes(ANDROID_APK_DOWNLOAD_URL)
         dlg = PhonePortalDialog(
             phone_url=phone_url,
             win_download_url=win_url,
             qr_png_bytes=qr_bytes,
             on_save_zip=self.save_windows_zip_dialog,
+            apk_qr_bytes=apk_qr_bytes,
+            apk_url=ANDROID_APK_DOWNLOAD_URL,
             parent=self,
         )
         dlg.exec()
@@ -1276,6 +1317,10 @@ class MainWindow(QMainWindow):
         self._stop_media()
         if hasattr(self, "aurora_hero"):
             self.aurora_hero.stop_animation()
+        if hasattr(self, "jarvis_sidebar"):
+            self.jarvis_sidebar.stop_animation()
+        if hasattr(self, "jarvis_safety"):
+            self.jarvis_safety.stop_animation()
         if self.update_worker and self.update_worker.isRunning():
             self.update_worker.quit()
             self.update_worker.wait(800)

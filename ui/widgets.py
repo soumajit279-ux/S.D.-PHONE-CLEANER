@@ -230,6 +230,160 @@ class LiveAuroraHero(QFrame):
         p.drawText(cx - 28, cy + 7, 56, 16, Qt.AlignmentFlag.AlignCenter, "PTS")
 
 
+class JarvisHudPanel(QFrame):
+    """Iron Man JARVIS inspired holographic cyber-blue HUD with rotating orbital rings."""
+
+    def __init__(self, compact: bool = False) -> None:
+        super().__init__()
+        self.compact = compact
+        self._angle = 0.0
+        self._status = "AI CORE ONLINE • READY"
+        self.setMinimumHeight(145 if compact else 210)
+        self.setMaximumHeight(160 if compact else 230)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            self._timer.start(40)
+
+    def _tick(self) -> None:
+        self._angle = (self._angle + 2.2) % 360.0
+        self.update()
+
+    def set_status(self, txt: str) -> None:
+        self._status = txt
+        self.update()
+
+    def stop_animation(self) -> None:
+        if self._timer.isActive():
+            self._timer.stop()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self.rect()
+
+        clip = QPainterPath()
+        clip.addRoundedRect(1, 1, r.width() - 2, r.height() - 2, 16, 16)
+        p.setClipPath(clip)
+
+        bg = QLinearGradient(0, 0, r.width(), r.height())
+        bg.setColorAt(0.0, QColor("#041533"))
+        bg.setColorAt(0.5, QColor("#0A2D6E"))
+        bg.setColorAt(1.0, QColor("#07204D"))
+        p.fillRect(r, bg)
+
+        # Animated subtle cyber grid
+        p.setPen(QPen(QColor(56, 189, 248, 22), 1))
+        step = 22
+        for x in range(0, r.width(), step):
+            p.drawLine(x, 0, x, r.height())
+        for y in range(0, r.height(), step):
+            p.drawLine(0, y, r.width(), y)
+
+        # Animated pulsing neon HUD border
+        glow_alpha = int(160 + 80 * math.sin(math.radians(self._angle * 2)))
+        p.setClipping(False)
+        p.setPen(QPen(QColor(56, 189, 248, glow_alpha), 2.0))
+        p.drawRoundedRect(2, 2, r.width() - 4, r.height() - 4, 16, 16)
+
+        # Corner HUD tech brackets
+        b = 14
+        p.setPen(QPen(QColor("#7DD3FC"), 3.0))
+        for (cx0, cy0, dx, dy) in [
+            (8, 8, 1, 1),
+            (r.width() - 8, 8, -1, 1),
+            (8, r.height() - 8, 1, -1),
+            (r.width() - 8, r.height() - 8, -1, -1),
+        ]:
+            p.drawLine(cx0, cy0, cx0 + b * dx, cy0)
+            p.drawLine(cx0, cy0, cx0, cy0 + b * dy)
+
+        # Central JARVIS concentric orbital rings
+        cx = r.width() // 2 if self.compact else int(r.width() * 0.24)
+        cy = r.height() // 2 - (8 if self.compact else 0)
+        outer_r = 46 if self.compact else 72
+
+        # Degree ticks
+        p.setPen(QPen(QColor(125, 211, 252, 110), 1.5))
+        for deg in range(0, 360, 15):
+            rad = math.radians(deg + self._angle * 0.4)
+            r1 = outer_r + 4
+            r2 = outer_r + (9 if deg % 45 == 0 else 6)
+            p.drawLine(
+                int(cx + r1 * math.cos(rad)),
+                int(cy + r1 * math.sin(rad)),
+                int(cx + r2 * math.cos(rad)),
+                int(cy + r2 * math.sin(rad)),
+            )
+
+        # Outer segmented rotating ring (clockwise)
+        p.setPen(QPen(QColor("#38BDF8"), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for k in range(3):
+            start = int(((self._angle + k * 120) % 360) * 16)
+            p.drawArc(cx - outer_r, cy - outer_r, outer_r * 2, outer_r * 2, -start, 75 * 16)
+
+        # Middle counter-rotating ring
+        mid_r = int(outer_r * 0.74)
+        p.setPen(QPen(QColor("#FFFFFF"), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for k in range(2):
+            start = int(((-self._angle * 1.5 + k * 180) % 360) * 16)
+            p.drawArc(cx - mid_r, cy - mid_r, mid_r * 2, mid_r * 2, -start, 110 * 16)
+
+        # Inner reactor glow ring
+        in_r = int(outer_r * 0.48)
+        p.setBrush(QColor(14, 165, 233, 55))
+        p.setPen(QPen(QColor("#BAE6FD"), 2))
+        p.drawEllipse(cx - in_r, cy - in_r, in_r * 2, in_r * 2)
+
+        f = p.font()
+        f.setBold(True)
+        f.setPointSize(9 if self.compact else 11)
+        p.setFont(f)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(cx - in_r, cy - 10, in_r * 2, 20, Qt.AlignmentFlag.AlignCenter, "HUD")
+
+        if self.compact:
+            f.setPointSize(8)
+            p.setFont(f)
+            p.setPen(QColor("#7DD3FC"))
+            p.drawText(10, r.height() - 24, r.width() - 20, 18, Qt.AlignmentFlag.AlignCenter, self._status)
+        else:
+            tx = cx + outer_r + 28
+            tw = r.width() - tx - 18
+            f.setPointSize(13)
+            p.setFont(f)
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(tx, 34, tw, 24, Qt.AlignmentFlag.AlignLeft, "S.D. AI CYBER-HUD DIAGNOSTICS")
+            f.setPointSize(10)
+            f.setBold(False)
+            p.setFont(f)
+            p.setPen(QColor("#BAE6FD"))
+            p.drawText(tx, 62, tw, 22, Qt.AlignmentFlag.AlignLeft, self._status)
+
+            # Animated horizontal scanner waveform bars
+            bars = [
+                ("STORAGE MATRIX", 0.88, "#38BDF8"),
+                ("SECURITY SHIELD", 0.96, "#34D399"),
+                ("AUTO-UPDATE LINK", 0.92, "#60A5FA"),
+            ]
+            for bi, (label, ratio, col) in enumerate(bars):
+                by = 96 + bi * 32
+                p.setPen(QColor("#E0F2FE"))
+                f.setPointSize(9)
+                f.setBold(True)
+                p.setFont(f)
+                p.drawText(tx, by, 140, 18, Qt.AlignmentFlag.AlignLeft, label)
+                bx = tx + 145
+                bw = max(60, tw - 155)
+                p.setBrush(QColor(255, 255, 255, 28))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawRoundedRect(bx, by + 4, bw, 9, 4, 4)
+                pulse = 0.04 * math.sin(math.radians(self._angle * 2 + bi * 50))
+                fill_w = int(bw * min(1.0, max(0.2, ratio + pulse)))
+                p.setBrush(QColor(col))
+                p.drawRoundedRect(bx, by + 4, fill_w, 9, 4, 4)
+
+
 class StorageBreakdownBar(QWidget):
     """Visual horizontal segmented bar showing storage used by each file category."""
 
@@ -470,7 +624,7 @@ class DuplicateGroupCard(QFrame):
 
 
 class PhonePortalDialog(QDialog):
-    """Shows the local Android Phone Web/PWA URL, QR Code, and Windows 11 ZIP download link."""
+    """Shows BOTH the Direct Android APK QR Code (scan anywhere) and Local Wi-Fi QR Code."""
 
     def __init__(
         self,
@@ -478,42 +632,82 @@ class PhonePortalDialog(QDialog):
         win_download_url: str,
         qr_png_bytes: bytes,
         on_save_zip: Callable[[], None],
+        apk_qr_bytes: bytes = b"",
+        apk_url: str = "",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("S.D.PHONE CLEANER — Android Link & Download")
-        self.setMinimumWidth(480)
+        self.setWindowTitle("S.D.PHONE CLEANER — Phone QR Download & Portal")
+        self.setMinimumWidth(620)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 20, 20, 20)
         lay.setSpacing(12)
 
-        title = QLabel("Connect Android Phone & Download Links")
+        title = QLabel("Scan QR Code to Install on Any Android Phone")
         title.setStyleSheet("color: #0B57D0; font-size: 17px; font-weight: 800;")
         lay.addWidget(title)
 
-        info = QLabel(
-            "1. Open Chrome on your Android phone (same Wi-Fi) and scan this QR code or visit:\n"
-            f"   {phone_url}\n"
-            "   (Runs as a safe Web/PWA app—never blocked by Play Protect or phone security!)\n\n"
-            "2. Download Windows 11 Portable Software (.zip):\n"
-            f"   {win_download_url}"
-        )
-        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        info.setWordWrap(True)
-        info.setStyleSheet(
-            "background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 10px; "
-            "padding: 12px; color: #1E3A8A; font-size: 13px;"
-        )
-        lay.addWidget(info)
+        qr_row = QHBoxLayout()
+        qr_row.setSpacing(14)
 
+        if apk_qr_bytes:
+            c1 = QFrame()
+            c1.setObjectName("Card")
+            c1_lay = QVBoxLayout(c1)
+            c1_lay.setContentsMargins(12, 12, 12, 12)
+            c1_lay.setSpacing(6)
+            h1 = QLabel("1. Direct Android APK (Scan Anywhere)")
+            h1.setStyleSheet("color: #0B57D0; font-weight: 800; font-size: 13px;")
+            h1.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            q1 = QLabel()
+            q1.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            p1 = QPixmap()
+            p1.loadFromData(apk_qr_bytes)
+            if not p1.isNull():
+                q1.setPixmap(p1.scaled(190, 190, Qt.AspectRatioMode.KeepAspectRatio))
+            s1 = QLabel("Point any phone camera here to download\nSD_PHONE_CLEANER.apk directly.")
+            s1.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            s1.setStyleSheet("color: #475569; font-size: 11px;")
+            c1_lay.addWidget(h1)
+            c1_lay.addWidget(q1)
+            c1_lay.addWidget(s1)
+            qr_row.addWidget(c1, 1)
+
+        c2 = QFrame()
+        c2.setObjectName("Card")
+        c2_lay = QVBoxLayout(c2)
+        c2_lay.setContentsMargins(12, 12, 12, 12)
+        c2_lay.setSpacing(6)
+        h2 = QLabel("2. Local Wi-Fi Live Companion" if apk_qr_bytes else "1. Local Wi-Fi Companion")
+        h2.setStyleSheet("color: #0B57D0; font-weight: 800; font-size: 13px;")
+        h2.setAlignment(Qt.AlignmentFlag.AlignCenter)
         qr_label = QLabel()
         qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pix = QPixmap()
         pix.loadFromData(qr_png_bytes)
         if not pix.isNull():
-            qr_label.setPixmap(pix.scaled(200, 200, Qt.AspectRatioMode.KeepAspectRatio))
-        lay.addWidget(qr_label)
+            qr_label.setPixmap(pix.scaled(190, 190, Qt.AspectRatioMode.KeepAspectRatio))
+        s2 = QLabel(f"Same Wi-Fi browser access:\n{phone_url}")
+        s2.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        s2.setStyleSheet("color: #475569; font-size: 11px;")
+        c2_lay.addWidget(h2)
+        c2_lay.addWidget(qr_label)
+        c2_lay.addWidget(s2)
+        qr_row.addWidget(c2, 1)
+
+        lay.addLayout(qr_row)
+
+        info_txt = f"APK Direct URL: {apk_url}\n" if apk_url else ""
+        info_txt += f"Windows 11 Package URL: {win_download_url}"
+        info = QLabel(info_txt)
+        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        info.setWordWrap(True)
+        info.setStyleSheet(
+            "background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 10px; "
+            "padding: 10px; color: #1E3A8A; font-size: 12px;"
+        )
+        lay.addWidget(info)
 
         btns = QHBoxLayout()
         btn_zip = QPushButton("Save Windows 11 .zip Package")

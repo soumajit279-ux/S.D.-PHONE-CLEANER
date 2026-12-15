@@ -1,9 +1,9 @@
 {
-  "version": "4.2.0",
-  "android_build": 10,
-  "android_version": "4.2.0",
-  "title": "S.D.PHONE CLEANER v4.2.0 — 3D Floating Parallax Live UI",
-  "notes": "Floating 3D parallax tech emblems (Shields, Bolts, Chips, Rockets) across animated Cyber-Aurora waves, Oppo A3s / 1 GB RAM smooth mode, True mAh Battery Health & Video/Audio/PDF Preview.",
+  "version": "4.2.1",
+  "android_build": 11,
+  "android_version": "4.2.1",
+  "title": "S.D.PHONE CLEANER v4.2.1 — JARVIS Cyber-HUD & APK QR Code",
+  "notes": "Iron Man JARVIS Cyber-HUD orbital rings across Boost/Sidebar/Android Hero, scannable Direct APK QR Code on Windows 11, 1 GB RAM smooth mode & auto-update.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
   "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk"
 }
