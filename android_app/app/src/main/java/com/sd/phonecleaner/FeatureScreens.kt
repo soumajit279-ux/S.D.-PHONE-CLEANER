@@ -52,7 +52,7 @@ val CyanGlow = Color(0xFF06B6D4)
 val DeepBlue = Color(0xFF0B57D0)
 val SoftBlue = Color(0xFFE8F0FE)
 val BorderBlue = Color(0xFF7DD3FC)
-val GlassWhite = Color(0xD4FFFFFF)
+val GlassWhite = Color(0xF2FFFFFF)
 val SafeGreen = Color(0xFF10B981)
 val WarnAmber = Color(0xFFF59E0B)
 val DangerRed = Color(0xFFEF4444)
@@ -79,9 +79,9 @@ fun SubScreenHeader(title: String, subtitle: String? = null, onBack: () -> Unit)
         }
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = DeepBlue)
+            Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.White)
             if (subtitle != null) {
-                Text(subtitle, fontSize = 12.sp, color = Color(0xFF475569))
+                Text(subtitle, fontSize = 12.sp, color = Color(0xFFBAE6FD))
             }
         }
     }

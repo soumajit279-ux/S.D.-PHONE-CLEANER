@@ -118,7 +118,7 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
 
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFC5DCFF), Color(0xFFDBEAFE), Color(0xFFBAE6FD), Color(0xFFD6E8FF))
+                    colors = listOf(Color(0xFF061A40), Color(0xFF0B57D0), Color(0xFF0284C7), Color(0xFF093A8E))
                 )
             )
 
@@ -127,7 +127,7 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
                 var gx = step * 0.5f
                 while (gx < w) {
                     drawLine(
-                        color = BrandBlue.copy(alpha = 0.06f),
+                        color = Color(0xFF38BDF8).copy(alpha = 0.09f),
                         start = Offset(gx, 0f),
                         end = Offset(gx, h),
                         strokeWidth = 1f
@@ -135,7 +135,7 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
                     var gy = step * 0.5f
                     while (gy < h) {
                         drawCircle(
-                            color = DeepBlue.copy(alpha = 0.09f),
+                            color = Color(0xFF7DD3FC).copy(alpha = 0.14f),
                             radius = 2.2f,
                             center = Offset(gx, gy)
                         )
@@ -147,9 +147,9 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
 
             val waveCount = if (lowRam) 2 else 3
             val waveConfigs = listOf(
-                Triple(h * 0.19f, 54f, BrandBlue.copy(alpha = 0.22f)),
-                Triple(h * 0.52f, 46f, CyanGlow.copy(alpha = 0.20f)),
-                Triple(h * 0.82f, 42f, DeepBlue.copy(alpha = 0.16f))
+                Triple(h * 0.19f, 54f, Color(0xFF38BDF8).copy(alpha = 0.16f)),
+                Triple(h * 0.52f, 46f, CyanGlow.copy(alpha = 0.18f)),
+                Triple(h * 0.82f, 42f, Color(0xFF7DD3FC).copy(alpha = 0.12f))
             )
             for (idx in 0 until waveCount) {
                 val (baseY, amp, tint) = waveConfigs[idx]
@@ -1169,7 +1169,7 @@ private fun OverviewHubScreen(
         }
 
         // Quick Media & Social Cleaners strip (Phone Manager reference parity)
-        Text("Media & Social Cleaners", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF0F172A))
+        Text("Media & Social Cleaners", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             listOf(
                 Triple("Photos", "Photos", Icons.Rounded.Image),
@@ -1196,7 +1196,7 @@ private fun OverviewHubScreen(
 
         // Tools Section + Edit Button
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text("Tools", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF0F172A))
+            Text("Tools", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
             Spacer(Modifier.weight(1f))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1205,9 +1205,9 @@ private fun OverviewHubScreen(
                     .clickable { onEditTools() }
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                Text("Edit", color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Edit", color = Color(0xFFBAE6FD), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.width(4.dp))
-                Icon(Icons.Rounded.Edit, contentDescription = "Edit tools", tint = BrandBlue, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Edit, contentDescription = "Edit tools", tint = Color(0xFFBAE6FD), modifier = Modifier.size(16.dp))
             }
         }
 
@@ -1357,16 +1357,20 @@ private fun AllUtilitiesScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("All Tools & Utilities", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = DeepBlue, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = onEditTools, shape = RoundedCornerShape(10.dp)) {
-                Text("Edit Home Tools", fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.Bold)
+            Text("All Tools & Utilities", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.White, modifier = Modifier.weight(1f))
+            OutlinedButton(
+                onClick = onEditTools,
+                shape = RoundedCornerShape(10.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF7DD3FC))
+            ) {
+                Text("Edit Home Tools", fontSize = 12.sp, color = Color(0xFFBAE6FD), fontWeight = FontWeight.Bold)
             }
         }
 
         val groups = listOf("Core", "Security", "Privacy", "Apps", "Utilities")
         groups.forEach { grp ->
             val tools = ToolId.entries.filter { it.group == grp }
-            Text(grp, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF475569))
+            Text(grp, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFFBAE6FD))
             tools.chunked(2).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     pair.forEach { t ->

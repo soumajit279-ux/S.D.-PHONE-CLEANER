@@ -2,10 +2,14 @@
 
 BLUE_WHITE_QSS = """
 QMainWindow, QDialog {
-    background-color: #DCEAFE;
+    background-color: #061A40;
     color: #0F172A;
     font-family: "Segoe UI", Arial, sans-serif;
     font-size: 13px;
+}
+
+QDialog {
+    background-color: #EFF6FF;
 }
 
 QLabel {
@@ -18,8 +22,8 @@ QStackedWidget, QWidget#PageContainer {
 }
 
 QWidget#Sidebar {
-    background-color: rgba(244, 249, 255, 0.80);
-    border-right: 1.5px solid #93C5FD;
+    background-color: rgba(255, 255, 255, 0.94);
+    border-right: 1.5px solid #38BDF8;
 }
 
 QLabel#BrandTitle {
@@ -57,31 +61,35 @@ QPushButton#NavBtn[active="true"] {
 }
 
 QFrame#TopBar {
-    background-color: rgba(255, 255, 255, 0.82);
-    border-bottom: 1.5px solid #93C5FD;
+    background-color: rgba(255, 255, 255, 0.95);
+    border-bottom: 1.5px solid #38BDF8;
 }
 
 QFrame#Card {
-    background-color: rgba(255, 255, 255, 0.86);
-    border: 1.5px solid #93C5FD;
+    background-color: rgba(255, 255, 255, 0.95);
+    border: 1.5px solid #7DD3FC;
     border-radius: 15px;
 }
 
 QFrame#BlueBanner {
-    background-color: rgba(232, 240, 254, 0.90);
+    background-color: rgba(232, 240, 254, 0.94);
     border: 1.5px solid #60A5FA;
     border-radius: 12px;
 }
 
 QLabel#SectionTitle {
     font-size: 18px;
-    font-weight: 700;
-    color: #0F172A;
+    font-weight: 800;
+    color: #FFFFFF;
 }
 
 QLabel#MutedText {
-    color: #64748B;
+    color: #E0F2FE;
     font-size: 12px;
+}
+
+QFrame#TopBar QLabel#MutedText, QFrame#Card QLabel#MutedText, QDialog QLabel#MutedText {
+    color: #475569;
 }
 
 QPushButton#PrimaryBtn {

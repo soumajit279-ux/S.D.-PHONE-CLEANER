@@ -55,6 +55,7 @@ from core.voice_assistant import (
     WindowsVoiceGuide,
     analyze_in_app_screen,
     build_voice_guidance_reply,
+    listen_windows_voice_command,
     time_of_day_greeting,
 )
 from core.web_portal import PortalServerThread, create_windows_zip_bytes, make_qr_png_bytes
@@ -142,6 +143,14 @@ class UpdateCheckWorker(QThread):
             self.found_update.emit(info)
         else:
             self.up_to_date.emit()
+
+
+class VoiceListenWorker(QThread):
+    heard = pyqtSignal(bool, str)
+
+    def run(self) -> None:
+        ok, txt = listen_windows_voice_command(timeout_sec=5)
+        self.heard.emit(ok, txt)
 
 
 class MainWindow(QMainWindow):
@@ -318,13 +327,20 @@ class MainWindow(QMainWindow):
 
         # In-App Screen-Aware AI Copilot Advice Strip
         ai_strip = QHBoxLayout()
-        self.lbl_ai_advice = QLabel("🤖 AI Screen Advisor: Ready to analyze this app screen and guide cleanup safely.")
+        self.lbl_ai_advice = QLabel("🤖 AI Screen Advisor: Ready — click Guide Me or 🎙️ Listen for hands-free control.")
         self.lbl_ai_advice.setStyleSheet("color: #0B57D0; font-size: 12px; font-weight: 600;")
+        self.btn_ai_listen = QPushButton("🎙️ Speak to AI")
+        self.btn_ai_listen.setObjectName("PrimaryBtn")
+        self.btn_ai_listen.setMaximumHeight(28)
+        self.btn_ai_listen.setStyleSheet("padding: 4px 12px; border-radius: 9px; font-weight: 700; font-size: 12px;")
+        self.btn_ai_listen.setToolTip("Speak a voice command using your PC microphone")
+        self.btn_ai_listen.clicked.connect(self.start_voice_command_listen)
         self.btn_ai_speak = QPushButton("🔊 Guide Me")
         self.btn_ai_speak.setObjectName("SecondaryBtn")
         self.btn_ai_speak.setMaximumHeight(28)
         self.btn_ai_speak.clicked.connect(self.speak_current_screen_advice)
         ai_strip.addWidget(self.lbl_ai_advice, 1)
+        ai_strip.addWidget(self.btn_ai_listen)
         ai_strip.addWidget(self.btn_ai_speak)
         top_lay.addLayout(ai_strip)
 
@@ -811,7 +827,7 @@ class MainWindow(QMainWindow):
         lay.addLayout(hud_qr_row)
 
         log_title = QLabel("Permission & Deletion Audit Log")
-        log_title.setStyleSheet("font-weight: 700; font-size: 14px; color: #0F172A;")
+        log_title.setStyleSheet("font-weight: 700; font-size: 14px; color: #FFFFFF;")
         lay.addWidget(log_title)
 
         self.table_audit = QTableWidget(0, 5)
@@ -901,6 +917,30 @@ class MainWindow(QMainWindow):
 
     def speak_current_screen_advice(self) -> None:
         self._refresh_ai_screen_advice(speak=True)
+
+    def start_voice_command_listen(self) -> None:
+        if getattr(self, "listen_worker", None) and self.listen_worker.isRunning():
+            return
+        self.btn_ai_listen.setEnabled(False)
+        self.btn_ai_listen.setText("🎙️ Listening...")
+        self.lbl_ai_advice.setText("🎙️ Listening via Windows mic... Say 'Scan', 'Duplicates', 'WhatsApp', or 'Updates'.")
+        self.listen_worker = VoiceListenWorker()
+        self.listen_worker.heard.connect(self._on_voice_command_heard)
+        self.listen_worker.start()
+
+    def _on_voice_command_heard(self, ok: bool, txt: str) -> None:
+        self.btn_ai_listen.setEnabled(True)
+        self.btn_ai_listen.setText("🎙️ Speak to AI")
+        if not ok:
+            self.lbl_ai_advice.setText(f"🤖 Mic note: {txt}")
+            return
+        spoken_reply, target_page = build_voice_guidance_reply(txt, self.ai_memory.language)
+        if "scan" in txt.lower() and "dup" not in txt.lower():
+            self.start_scan()
+        elif target_page is not None:
+            self.switch_page(target_page)
+        self.lbl_ai_advice.setText(f"🤖 Heard \"{txt}\": {spoken_reply}")
+        self.voice_guide.speak(spoken_reply)
 
     def _refresh_ai_screen_advice(self, speak: bool = False) -> None:
         advice = analyze_in_app_screen(self.stack.currentIndex(), self.current_scan, self.ai_memory)

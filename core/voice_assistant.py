@@ -152,6 +152,47 @@ class WindowsVoiceGuide:
         threading.Thread(target=_worker, daemon=True).start()
 
 
+def listen_windows_voice_command(timeout_sec: int = 6) -> tuple[bool, str]:
+    """Listen once via native Windows SpeechRecognitionEngine and return (ok, text_or_error)."""
+    if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        return (False, "Offscreen mode")
+    ps_script = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
+        "$rec.SetInputToDefaultAudioDevice(); "
+        "$rec.InitialSilenceTimeout = [TimeSpan]::FromSeconds(5); "
+        "$rec.EndSilenceTimeout = [TimeSpan]::FromSeconds(0.7); "
+        "$choices = New-Object System.Speech.Recognition.Choices @("
+        "'scan storage','scan my phone','sample phone','scan duplicates','open duplicates','duplicate photos','duplicate files',"
+        "'whatsapp','photos','videos','battery','boost','risk','updates','check updates',"
+        "'jarvis','phone download','dashboard','open dashboard','guide me','help me','hello','hello jarvis'); "
+        "$gb = New-Object System.Speech.Recognition.GrammarBuilder($choices); "
+        "$rec.LoadGrammar((New-Object System.Speech.Recognition.Grammar($gb))); "
+        "$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); "
+        f"$res = $rec.Recognize([TimeSpan]::FromSeconds({int(timeout_sec)})); "
+        "if ($res -and $res.Text) { Write-Output ('HEARD:' + $res.Text) } else { Write-Output 'NONE' }"
+    )
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec + 6,
+            creationflags=flags,
+        )
+        out = (proc.stdout or "").strip()
+        for line in out.splitlines():
+            if line.startswith("HEARD:"):
+                return (True, line.split(":", 1)[1].strip())
+        if proc.returncode != 0:
+            err = (proc.stderr or "Microphone unavailable").strip().splitlines()[-1]
+            return (False, err[:140])
+        return (False, "No speech detected — speak clearly after clicking Listen.")
+    except Exception as exc:
+        return (False, str(exc))
+
+
 def time_of_day_greeting(memory: AIBrainMemory, hour: int | None = None) -> str:
     """Return personalized time-aware greeting in user's chosen language."""
     h = datetime.now().hour if hour is None else hour

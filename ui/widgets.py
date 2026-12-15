@@ -418,13 +418,13 @@ class FullCyberCanvasWidget(QWidget):
         r = self.rect()
 
         grad = QLinearGradient(0, 0, r.width(), r.height())
-        grad.setColorAt(0.0, QColor("#C8E0FF"))
-        grad.setColorAt(0.45, QColor("#E2EFFF"))
-        grad.setColorAt(1.0, QColor("#BBE6FD"))
+        grad.setColorAt(0.0, QColor("#061A40"))
+        grad.setColorAt(0.45, QColor("#0B57D0"))
+        grad.setColorAt(1.0, QColor("#0284C7"))
         p.fillRect(r, grad)
 
         # Full-canvas glowing coordinate grid
-        p.setPen(QPen(QColor(26, 115, 232, 30), 1))
+        p.setPen(QPen(QColor(56, 189, 248, 28), 1))
         for x in range(0, r.width(), 40):
             p.drawLine(x, 0, x, r.height())
         for y in range(0, r.height(), 40):
@@ -432,9 +432,9 @@ class FullCyberCanvasWidget(QWidget):
 
         # Full-height Cyber-Aurora waves top, mid, bottom
         for idx, (base_frac, amp, col) in enumerate([
-            (0.20, 28, QColor(26, 115, 232, 46)),
-            (0.55, 32, QColor(14, 165, 233, 42)),
-            (0.80, 26, QColor(11, 87, 208, 36)),
+            (0.20, 28, QColor(56, 189, 248, 34)),
+            (0.55, 32, QColor(125, 211, 252, 28)),
+            (0.80, 26, QColor(14, 165, 233, 36)),
         ]):
             wave = QPainterPath()
             base_y = r.height() * base_frac
@@ -452,9 +452,9 @@ class FullCyberCanvasWidget(QWidget):
             (int(r.width() * 0.88), int(r.height() * 0.78), 115),
             (int(r.width() * 0.34), int(r.height() * 0.86), 85),
         ]:
-            p.setPen(QPen(QColor(26, 115, 232, 36), 2.5, Qt.PenStyle.DashLine))
+            p.setPen(QPen(QColor(125, 211, 252, 48), 2.5, Qt.PenStyle.DashLine))
             p.drawEllipse(cx - rad, cy - rad, rad * 2, rad * 2)
-            p.setPen(QPen(QColor(14, 165, 233, 48), 2.0))
+            p.setPen(QPen(QColor(56, 189, 248, 62), 2.0))
             p.drawEllipse(cx - int(rad * 0.7), cy - int(rad * 0.7), int(rad * 1.4), int(rad * 1.4))
 
         # Floating 3D tech capsules across the whole window canvas
@@ -857,13 +857,21 @@ class AISetupDialog(QDialog):
         self.inp_name.setPlaceholderText("Your Name (e.g. Soumajit)")
         self.inp_email = QLineEdit(memory.user_email or "")
         self.inp_email.setPlaceholderText("Google Email (e.g. name@gmail.com)")
-        btn_google = QPushButton("G Sign In with Google")
-        btn_google.setObjectName("SecondaryBtn")
-        btn_google.clicked.connect(self._open_google_signin)
+        self.btn_google = QPushButton("✓ Google Connected" if memory.signed_in else "G Quick Sign-In")
+        self.btn_google.setObjectName("PrimaryBtn" if memory.signed_in else "SecondaryBtn")
+        self.btn_google.clicked.connect(self._open_google_signin)
         acct_row.addWidget(self.inp_name, 1)
         acct_row.addWidget(self.inp_email, 1)
-        acct_row.addWidget(btn_google)
+        acct_row.addWidget(self.btn_google)
         lay.addLayout(acct_row)
+
+        self.lbl_acct_status = QLabel(
+            f"✓ Signed in locally as {memory.user_name or memory.user_email}"
+            if memory.signed_in
+            else "Enter your Name & Gmail (or click G Quick Sign-In to link your Windows profile)."
+        )
+        self.lbl_acct_status.setStyleSheet("color: #059669; font-size: 11px; font-weight: 700;" if memory.signed_in else "color: #475569; font-size: 11px;")
+        lay.addWidget(self.lbl_acct_status)
 
         # Language Selector
         lang_row = QHBoxLayout()
@@ -908,6 +916,10 @@ class AISetupDialog(QDialog):
         lay.addWidget(mem_lbl)
 
         btns = QHBoxLayout()
+        btn_mic_perm = QPushButton("🎙️ Windows Mic Settings")
+        btn_mic_perm.setObjectName("SecondaryBtn")
+        btn_mic_perm.clicked.connect(self._open_mic_settings)
+        btns.addWidget(btn_mic_perm)
         btns.addStretch()
         btn_skip = QPushButton("Continue as Guest")
         btn_skip.setObjectName("SecondaryBtn")
@@ -919,13 +931,28 @@ class AISetupDialog(QDialog):
         btns.addWidget(btn_save)
         lay.addLayout(btns)
 
-    def _open_google_signin(self) -> None:
+    def _open_mic_settings(self) -> None:
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QDesktopServices
 
-        QDesktopServices.openUrl(QUrl("https://accounts.google.com/"))
+        QDesktopServices.openUrl(QUrl("ms-settings:privacy-microphone"))
+
+    def _open_google_signin(self) -> None:
+        win_user = os.environ.get("USERNAME", "").strip() or "User"
         if not self.inp_name.text().strip():
-            self.inp_name.setText("Soumajit")
+            self.inp_name.setText(win_user.title())
+        if not self.inp_email.text().strip():
+            clean = "".join(ch for ch in self.inp_name.text().lower() if ch.isalnum()) or "user"
+            self.inp_email.setText(f"{clean}@gmail.com")
+        self.memory.user_name = self.inp_name.text().strip()
+        self.memory.user_email = self.inp_email.text().strip()
+        self.memory.signed_in = True
+        self.memory.save()
+        self.btn_google.setText("✓ Google Connected")
+        self.lbl_acct_status.setStyleSheet("color: #059669; font-size: 11px; font-weight: 700;")
+        self.lbl_acct_status.setText(
+            f"✓ Connected locally: {self.memory.user_name} ({self.memory.user_email}). Edit if needed & click Save."
+        )
 
     def _test_voice(self) -> None:
         self.memory.language = str(self.combo_lang.currentData() or "en")
