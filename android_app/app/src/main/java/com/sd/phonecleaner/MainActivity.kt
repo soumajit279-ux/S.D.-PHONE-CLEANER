@@ -1907,11 +1907,11 @@ private fun buildAndroidScreenAdvice(
     }
     return when {
         subRoute == ActiveRoute.Home && bottomTab == 2 -> when (lang) {
-            "bn" -> "$dupGroupCountটি ডুপ্লিকেট গ্রুপ পাওয়া গেছে (${formatBytes(reclaimBytes)})। আসল ফটো সুরক্ষিত রেখে বাড়তি কপি ডিলিট করুন।"
+            "bn" -> "${dupGroupCount}টি ডুপ্লিকেট গ্রুপ পাওয়া গেছে (${formatBytes(reclaimBytes)})। আসল ফটো সুরক্ষিত রেখে বাড়তি কপি ডিলিট করুন।"
             else -> "$dupGroupCount duplicate groups (${formatBytes(reclaimBytes)}). Keep best originals & delete extra copies with permission."
         }
         subRoute == ActiveRoute.Home && bottomTab == 1 || subRoute is ActiveRoute.Storage -> when (lang) {
-            "bn" -> "$itemCountটি ফাইল দেখা যাচ্ছে। যেকোনো ভিডিও, অডিও বা PDF-এ ট্যাপ করলে এখানেই চালু হবে।"
+            "bn" -> "${itemCount}টি ফাইল দেখা যাচ্ছে। যেকোনো ভিডিও, অডিও বা PDF-এ ট্যাপ করলে এখানেই চালু হবে।"
             else -> "Inspecting $itemCount files. Tap any video, audio, or PDF to play/read before deleting."
         }
         subRoute == ActiveRoute.Battery -> when (lang) {
@@ -1919,7 +1919,7 @@ private fun buildAndroidScreenAdvice(
             else -> "Comparing Original design mAh against live effective capacity."
         }
         else -> when (lang) {
-            "bn" -> "মোট $itemCountটি ফাইল ও $dupGroupCountটি ডুপ্লিকেট পাওয়া গেছে (${formatBytes(reclaimBytes)})।"
+            "bn" -> "মোট ${itemCount}টি ফাইল ও ${dupGroupCount}টি ডুপ্লিকেট পাওয়া গেছে (${formatBytes(reclaimBytes)})।"
             else -> "Analyzed $itemCount items • $dupGroupCount duplicate groups (${formatBytes(reclaimBytes)} reclaimable)."
         }
     }
