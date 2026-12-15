@@ -513,15 +513,19 @@ fun SDPhoneCleanerApp() {
                 if (lang == "bn") "ইমার্জেন্সি মেডিকেল ইনফো কার্ড খুলছি।" else "Opening Medical Info card."
             }
             "sos" in spoken || "emergency" in spoken || "ইমার্জেন্সি" in spoken -> {
-                openTool(ToolId.EMERGENCY_SOS)
+                openSystemSettings(context, "android.settings.EMERGENCY_SETTINGS", Settings.ACTION_SECURITY_SETTINGS)
                 if (lang == "bn") "ইমার্জেন্সি SOS সেটিংস খুলছি।" else "Opening Emergency SOS settings."
             }
             "priv" in spoken || "প্রাইভেসি" in spoken || "permission" in spoken || "পারমিশন" in spoken -> {
-                openTool(if ("permi" in spoken || "পারমিশন" in spoken) ToolId.APP_PERMISSIONS else ToolId.PRIVATE_SAFE)
+                if ("permi" in spoken || "পারমিশন" in spoken) {
+                    subRoute = ActiveRoute.AppMgr("permissions")
+                } else {
+                    openSystemSettings(context, Settings.ACTION_SECURITY_SETTINGS, Settings.ACTION_PRIVACY_SETTINGS)
+                }
                 if (lang == "bn") "প্রাইভেসি ও অ্যাপ পারমিশন অডিট খুলছি।" else "Opening Privacy & App Permissions."
             }
             "recover" in spoken || "রিকাভার" in spoken || "system app" in spoken -> {
-                openTool(ToolId.RECOVER_SYSTEM)
+                subRoute = ActiveRoute.AppMgr("recover")
                 if (lang == "bn") "সিস্টেম অ্যাপ রিকভারি খুলছি।" else "Opening Recover System Apps."
             }
             "util" in spoken || "tool" in spoken || "clon" in spoken || "kid" in spoken || "টুল" in spoken || "ক্লোন" in spoken || "কিড" in spoken -> {
