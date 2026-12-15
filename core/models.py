@@ -50,6 +50,7 @@ class FileItem:
     dhash: int | None = None
     backend_ref: Any = None  # Optional reference for MTP/ADB operations
     preview_path: str = ""  # Local path (or cached temp path) for thumbnail preview
+    social_source: str = ""  # "WhatsApp", "Messenger", "Instagram", "Facebook", or ""
 
 
 @dataclass

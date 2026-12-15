@@ -41,6 +41,20 @@ def classify_extension(filename: str) -> tuple[FileCategory, str]:
     return FileCategory.FILES, ext_lower
 
 
+def detect_social_source(path_or_name: str) -> str:
+    """Detect whether a photo/video/file originated from WhatsApp, Messenger, Instagram, or Facebook."""
+    low = path_or_name.lower()
+    if "whatsapp" in low or "-wa" in low or "wa0" in low:
+        return "WhatsApp"
+    if "messenger" in low or "orca" in low:
+        return "Messenger"
+    if "instagram" in low or "insta" in low:
+        return "Instagram"
+    if "facebook" in low or "fb_img" in low or "\\fb" in low or "/fb" in low:
+        return "Facebook"
+    return ""
+
+
 def format_bytes(size_bytes: int) -> str:
     """Format byte count into a clean human-readable string."""
     if size_bytes < 0:

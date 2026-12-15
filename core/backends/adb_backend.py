@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 from core.backends.base import CancelCheck, ProgressCallback, StorageBackend
-from core.classifier import classify_extension
+from core.classifier import classify_extension, detect_social_source
 from core.models import BackendType, DeleteResult, DeviceTarget, FileItem
 
 
@@ -146,6 +146,7 @@ class ADBStorageBackend(StorageBackend):
                         extension=ext,
                         backend_type=BackendType.ADB,
                         backend_ref=serial,
+                        social_source=detect_social_source(remote_path),
                     )
                 )
                 if progress_cb and idx % 100 == 0:

@@ -15,7 +15,7 @@ import pythoncom
 import win32com.client
 
 from core.backends.base import CancelCheck, ProgressCallback, StorageBackend
-from core.classifier import classify_extension
+from core.classifier import classify_extension, detect_social_source
 from core.models import BackendType, DeleteResult, DeviceTarget, FileItem
 
 DRIVE_LETTER_RE = re.compile(r"^[A-Za-z]:\\?$")
@@ -184,6 +184,7 @@ class MTPStorageBackend(StorageBackend):
                                     extension=ext,
                                     backend_type=BackendType.MTP,
                                     backend_ref=shell_item_path,
+                                    social_source=detect_social_source(virtual_path),
                                 )
                             )
                             scanned += 1

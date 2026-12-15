@@ -2,33 +2,30 @@ package com.sd.phonecleaner
 
 import android.Manifest
 import android.app.Activity
-import android.app.usage.StorageStatsManager
-import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfRenderer
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.os.StatFs
-import android.os.storage.StorageManager
 import android.provider.MediaStore
-import android.util.Size
+import android.provider.Settings
+import android.widget.MediaController
+import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,59 +43,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-
-data class PhoneItem(
-    val uri: Uri,
-    val name: String,
-    val category: String,
-    val sizeBytes: Long,
-    val modifiedSec: Long = 0L,
-    val relPath: String = ""
-)
-
-data class DuplicateGroup(
-    val id: String,
-    val matchLabel: String,
-    val items: List<PhoneItem>
-) {
-    val reclaimableBytes: Long
-        get() = if (items.size <= 1) 0L else items.drop(1).sumOf { it.sizeBytes }
-}
-
-data class DeviceSpaceInfo(
-    val totalBytes: Long,
-    val freeBytes: Long,
-    val usedBytes: Long
-)
-
-data class UpdateInfo(
-    val latestBuild: Int,
-    val title: String,
-    val downloadUrl: String
-)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,18 +75,18 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val BrandBlue = Color(0xFF1A73E8)
-private val SkyBlue = Color(0xFF0EA5E9)
-private val CyanGlow = Color(0xFF06B6D4)
-private val DeepBlue = Color(0xFF0B57D0)
-private val SoftBlue = Color(0xFFE8F0FE)
-private val BorderBlue = Color(0xFFBFDBFE)
-private val GlassWhite = Color(0xEBFFFFFF)
-private val SafeGreen = Color(0xFF10B981)
-private val DangerRed = Color(0xFFEF4444)
-
-private const val GITHUB_LATEST_RELEASE_API =
-    "https://api.github.com/repos/soumajit279-ux/S.D.-PHONE-CLEANER/releases/latest"
+sealed class ActiveRoute {
+    data object Home : ActiveRoute()
+    data class Storage(val filter: String = "All") : ActiveRoute()
+    data object Viruses : ActiveRoute()
+    data object Boost : ActiveRoute()
+    data class AppMgr(val mode: String = "manage") : ActiveRoute()
+    data object DataUsage : ActiveRoute()
+    data object Battery : ActiveRoute()
+    data object Theft : ActiveRoute()
+    data object Engine : ActiveRoute()
+    data object Payment : ActiveRoute()
+}
 
 @Composable
 fun LiveTechBackground(modifier: Modifier = Modifier) {
@@ -139,21 +105,19 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
         val w = size.width
         val h = size.height
 
-        // Base clean sky-tech gradient
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFFE8F1FF), Color(0xFFF3F8FF), Color(0xFFE0F2FE))
+                colors = listOf(Color(0xFFE7F0FF), Color(0xFFF4F8FF), Color(0xFFE0F2FE))
             )
         )
 
-        // Subtle tech dot matrix grid
-        val step = 52f
+        val step = 50f
         var gx = step * 0.5f
         while (gx < w) {
             var gy = step * 0.5f
             while (gy < h) {
                 drawCircle(
-                    color = BrandBlue.copy(alpha = 0.06f),
+                    color = BrandBlue.copy(alpha = 0.065f),
                     radius = 2.2f,
                     center = Offset(gx, gy)
                 )
@@ -162,11 +126,10 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
             gx += step
         }
 
-        // Animated floating aurora orbs (live website feel)
-        val orb1 = Offset(w * (0.22f + 0.14f * cos(phase)), h * (0.18f + 0.08f * sin(phase)))
+        val orb1 = Offset(w * (0.20f + 0.14f * cos(phase)), h * (0.16f + 0.08f * sin(phase)))
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(BrandBlue.copy(alpha = 0.22f), Color.Transparent),
+                colors = listOf(BrandBlue.copy(alpha = 0.24f), Color.Transparent),
                 center = orb1,
                 radius = w * 0.65f
             ),
@@ -174,10 +137,10 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
             center = orb1
         )
 
-        val orb2 = Offset(w * (0.82f + 0.12f * sin(phase * 1.2f)), h * (0.48f + 0.10f * cos(phase)))
+        val orb2 = Offset(w * (0.84f + 0.12f * sin(phase * 1.2f)), h * (0.50f + 0.09f * cos(phase)))
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(CyanGlow.copy(alpha = 0.20f), Color.Transparent),
+                colors = listOf(CyanGlow.copy(alpha = 0.22f), Color.Transparent),
                 center = orb2,
                 radius = w * 0.58f
             ),
@@ -185,29 +148,15 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
             center = orb2
         )
 
-        val orb3 = Offset(w * (0.35f + 0.15f * sin(phase * 0.8f)), h * (0.84f + 0.07f * cos(phase * 1.3f)))
+        val orb3 = Offset(w * (0.35f + 0.14f * sin(phase * 0.8f)), h * (0.86f + 0.06f * cos(phase * 1.3f)))
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(SkyBlue.copy(alpha = 0.18f), Color.Transparent),
                 center = orb3,
-                radius = w * 0.52f
+                radius = w * 0.50f
             ),
-            radius = w * 0.52f,
+            radius = w * 0.50f,
             center = orb3
-        )
-
-        // Soft geometric circuit rings
-        drawCircle(
-            color = BrandBlue.copy(alpha = 0.08f),
-            radius = w * 0.44f,
-            center = Offset(w * 0.92f, h * 0.15f),
-            style = Stroke(width = 2.5f)
-        )
-        drawCircle(
-            color = CyanGlow.copy(alpha = 0.09f),
-            radius = w * 0.36f,
-            center = Offset(w * 0.08f, h * 0.72f),
-            style = Stroke(width = 2.5f)
         )
     }
 }
@@ -221,18 +170,22 @@ fun SDPhoneCleanerApp() {
     var itemsList by remember { mutableStateOf<List<PhoneItem>>(emptyList()) }
     var dupGroups by remember { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
     var selectedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    var pinnedTools by remember { mutableStateOf(loadPinnedTools(context)) }
 
-    var currentNav by remember { mutableStateOf(0) } // 0=Overview, 1=All Data, 2=Duplicates
-    var categoryFilter by remember { mutableStateOf("All") }
-    var searchQuery by remember { mutableStateOf("") }
+    var bottomTab by remember { mutableStateOf(0) } // 0=Overview, 1=Social & Files, 2=Duplicates, 3=Tools
+    var subRoute by remember { mutableStateOf<ActiveRoute>(ActiveRoute.Home) }
     var previewItem by remember { mutableStateOf<PhoneItem?>(null) }
 
     var scanning by remember { mutableStateOf(false) }
-    var scanStatus by remember { mutableStateOf("Tap Smart Scan to unlock insights & clean duplicates") }
+    var optimising by remember { mutableStateOf(false) }
+    var scanStatus by remember { mutableStateOf("Tap Optimise or Smart Scan to inspect device") }
     var totalFreedSession by remember { mutableStateOf(0L) }
 
     var showPermissionDialog by remember { mutableStateOf(false) }
     var permissionChecked by remember { mutableStateOf(false) }
+    var showToolsEditor by remember { mutableStateOf(false) }
+    var showMedicalDialog by remember { mutableStateOf(false) }
+    var showAppLockDialog by remember { mutableStateOf(false) }
 
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
@@ -256,7 +209,7 @@ fun SDPhoneCleanerApp() {
             dupGroups = rebuildDupGroupsAfterDelete(dupGroups, selectedUris)
             selectedUris = emptySet()
             deviceSpace = readDeviceSpace(context)
-            scanStatus = "Cleaned ${formatBytes(removedBytes)} safely!"
+            scanStatus = "Cleaned ${formatBytes(removedBytes)}"
         }
     }
 
@@ -266,7 +219,7 @@ fun SDPhoneCleanerApp() {
         if (treeUri != null) {
             scope.launch {
                 scanning = true
-                scanStatus = "Deep scanning folder..."
+                scanStatus = "Scanning selected folder..."
                 val scanned = withContext(Dispatchers.IO) {
                     val root = DocumentFile.fromTreeUri(context, treeUri)
                     val out = mutableListOf<PhoneItem>()
@@ -283,7 +236,8 @@ fun SDPhoneCleanerApp() {
                                         category = classifyName(name),
                                         sizeBytes = f.length(),
                                         modifiedSec = f.lastModified() / 1000L,
-                                        relPath = pathStr
+                                        relPath = pathStr,
+                                        socialSource = detectSocialSource(name, pathStr)
                                     )
                                 )
                             }
@@ -294,11 +248,10 @@ fun SDPhoneCleanerApp() {
                 }
                 val merged = (itemsList + scanned).distinctBy { it.uri.toString() }.sortedByDescending { it.sizeBytes }
                 itemsList = merged
-                scanStatus = "Analyzing exact & visual duplicates..."
                 dupGroups = findAllDuplicates(context, merged)
                 deviceSpace = readDeviceSpace(context)
                 scanning = false
-                scanStatus = "Analyzed ${merged.size} files • ${dupGroups.size} duplicate group(s)"
+                scanStatus = "Scanned ${merged.size} files • ${dupGroups.size} duplicate group(s)"
             }
         }
     }
@@ -308,11 +261,11 @@ fun SDPhoneCleanerApp() {
     ) {
         scope.launch {
             scanning = true
-            scanStatus = "Scanning Photos, Videos, APKs, Audio & Social Clutter..."
+            scanStatus = "Scanning Photos, Videos, APKs & Social media..."
             val media = scanMediaStore(context)
             val merged = (itemsList + media).distinctBy { it.uri.toString() }.sortedByDescending { it.sizeBytes }
             itemsList = merged
-            scanStatus = "Running AI-free exact & perceptual photo matching..."
+            scanStatus = "Matching exact & visually similar duplicates..."
             dupGroups = findAllDuplicates(context, merged)
             deviceSpace = readDeviceSpace(context)
             scanning = false
@@ -333,36 +286,34 @@ fun SDPhoneCleanerApp() {
         mediaPermLauncher.launch(perms)
     }
 
-    val catStats = remember(itemsList) {
-        val cats = listOf("Photos", "Videos", "APKs", "Audio", "Files & Docs")
-        cats.associateWith { c ->
-            val sub = itemsList.filter { it.category == c }
-            sub.size to sub.sumOf { it.sizeBytes }
+    fun openTool(tool: ToolId) {
+        when (tool) {
+            ToolId.DATA_USAGE -> subRoute = ActiveRoute.DataUsage
+            ToolId.BATTERY -> subRoute = ActiveRoute.Battery
+            ToolId.DEEP_CLEANUP -> {
+                subRoute = ActiveRoute.Home
+                bottomTab = 2
+            }
+            ToolId.THEFT_PROTECTION -> subRoute = ActiveRoute.Theft
+            ToolId.SD_ENGINE -> subRoute = ActiveRoute.Engine
+            ToolId.PAYMENT_PROTECTION -> subRoute = ActiveRoute.Payment
+            ToolId.APP_LOCK -> showAppLockDialog = true
+            ToolId.PRIVATE_SAFE -> openSystemSettings(context, Settings.ACTION_SECURITY_SETTINGS, Settings.ACTION_PRIVACY_SETTINGS)
+            ToolId.APP_PERMISSIONS -> subRoute = ActiveRoute.AppMgr("permissions")
+            ToolId.EMERGENCY_SOS -> openSystemSettings(context, "android.settings.EMERGENCY_SETTINGS", Settings.ACTION_SECURITY_SETTINGS)
+            ToolId.MEDICAL_INFO -> showMedicalDialog = true
+            ToolId.INSTALL_SOURCES -> subRoute = ActiveRoute.AppMgr("sources")
+            ToolId.RECOVER_SYSTEM -> subRoute = ActiveRoute.AppMgr("recover")
+            ToolId.APP_CLONER -> openSystemSettings(context, "com.oplus.multiapp.APP_CLONER_SETTINGS", Settings.ACTION_APPLICATION_SETTINGS)
+            ToolId.MULTIPLE_USERS -> openSystemSettings(context, Settings.ACTION_USER_DICTIONARY_SETTINGS, "android.settings.USER_SETTINGS", Settings.ACTION_SETTINGS)
+            ToolId.KID_SPACE -> openSystemSettings(context, "android.settings.DIGITAL_WELLBEING_SETTINGS", Settings.ACTION_SETTINGS)
+            ToolId.ALL_APPS -> subRoute = ActiveRoute.AppMgr("all")
         }
-    }
-    val totalReclaimable = remember(dupGroups) { dupGroups.sumOf { it.reclaimableBytes } }
-    val largeItems = remember(itemsList) { itemsList.filter { it.sizeBytes >= 10L * 1024L * 1024L } }
-    val socialItems = remember(itemsList) {
-        itemsList.filter { isSocialOrScreenshot(it) }
     }
 
-    val filteredItems = remember(itemsList, categoryFilter, searchQuery) {
-        itemsList.filter { item ->
-            val catOk = when (categoryFilter) {
-                "All" -> true
-                "Large (>10MB)" -> item.sizeBytes >= 10L * 1024L * 1024L
-                "Social/Screenshots" -> isSocialOrScreenshot(item)
-                else -> item.category == categoryFilter
-            }
-            val queryOk = searchQuery.isBlank() ||
-                item.name.contains(searchQuery, ignoreCase = true) ||
-                item.relPath.contains(searchQuery, ignoreCase = true)
-            catOk && queryOk
-        }
-    }
+    val totalReclaimable = remember(dupGroups) { dupGroups.sumOf { it.reclaimableBytes } }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Live animated tech background behind entire app
         LiveTechBackground()
 
         Scaffold(
@@ -375,48 +326,39 @@ fun SDPhoneCleanerApp() {
                         .statusBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Image(
                             painter = painterResource(id = R.drawable.sd_logo),
-                            contentDescription = "S.D.PHONE CLEANER Logo",
+                            contentDescription = "S.D.PHONE CLEANER",
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.75f), RoundedCornerShape(11.dp))
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("S.D.PHONE CLEANER", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
                             Text(
-                                if (totalFreedSession > 0L) "Freed ${formatBytes(totalFreedSession)} • Zero Ads"
-                                else "Smart Shield • Zero Ads • v${BuildConfig.VERSION_NAME}",
+                                if (totalFreedSession > 0L) "Freed ${formatBytes(totalFreedSession)} • v${BuildConfig.VERSION_NAME}"
+                                else "Smart Storage & Security • v${BuildConfig.VERSION_NAME}",
                                 color = Color.White.copy(alpha = 0.90f),
                                 fontSize = 11.sp
                             )
                         }
-                        IconButton(
-                            onClick = {
-                                scope.launch {
-                                    updateCheckMessage = "Checking for updates..."
-                                    val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER)
-                                    if (upd != null) {
-                                        availableUpdate = upd
-                                        updateCheckMessage = null
-                                        showUpdateDialog = true
-                                    } else {
-                                        updateCheckMessage = "You're on the latest ad-free version (v${BuildConfig.VERSION_NAME})."
-                                    }
+                        IconButton(onClick = {
+                            scope.launch {
+                                updateCheckMessage = "Checking for updates..."
+                                val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER)
+                                if (upd != null) {
+                                    availableUpdate = upd
+                                    updateCheckMessage = null
+                                    showUpdateDialog = true
+                                } else {
+                                    updateCheckMessage = "Already up to date (v${BuildConfig.VERSION_NAME})"
                                 }
                             }
-                        ) {
-                            BadgedBox(
-                                badge = {
-                                    if (availableUpdate != null) Badge(containerColor = SafeGreen)
-                                }
-                            ) {
+                        }) {
+                            BadgedBox(badge = { if (availableUpdate != null) Badge(containerColor = SafeGreen) }) {
                                 Icon(Icons.Rounded.SystemUpdate, contentDescription = "Check Updates", tint = Color.White)
                             }
                         }
@@ -426,24 +368,31 @@ fun SDPhoneCleanerApp() {
             bottomBar = {
                 NavigationBar(containerColor = Color.White.copy(alpha = 0.96f), tonalElevation = 8.dp) {
                     NavigationBarItem(
-                        selected = currentNav == 0,
-                        onClick = { currentNav = 0 },
-                        icon = { Icon(Icons.Rounded.Dashboard, contentDescription = null) },
-                        label = { Text("Overview") },
+                        selected = subRoute == ActiveRoute.Home && bottomTab == 0,
+                        onClick = { subRoute = ActiveRoute.Home; bottomTab = 0 },
+                        icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                        label = { Text("Home") },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = DeepBlue, indicatorColor = SoftBlue)
                     )
                     NavigationBarItem(
-                        selected = currentNav == 1,
-                        onClick = { currentNav = 1 },
+                        selected = subRoute is ActiveRoute.Storage || (subRoute == ActiveRoute.Home && bottomTab == 1),
+                        onClick = { subRoute = ActiveRoute.Home; bottomTab = 1 },
                         icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
-                        label = { Text("All Data (${itemsList.size})") },
+                        label = { Text("Social & Files") },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = DeepBlue, indicatorColor = SoftBlue)
                     )
                     NavigationBarItem(
-                        selected = currentNav == 2,
-                        onClick = { currentNav = 2 },
+                        selected = subRoute == ActiveRoute.Home && bottomTab == 2,
+                        onClick = { subRoute = ActiveRoute.Home; bottomTab = 2 },
                         icon = { Icon(Icons.Rounded.AutoAwesomeMotion, contentDescription = null) },
-                        label = { Text("Duplicates (${dupGroups.size})") },
+                        label = { Text("Duplicates") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = DeepBlue, indicatorColor = SoftBlue)
+                    )
+                    NavigationBarItem(
+                        selected = subRoute == ActiveRoute.Home && bottomTab == 3,
+                        onClick = { subRoute = ActiveRoute.Home; bottomTab = 3 },
+                        icon = { Icon(Icons.Rounded.GridView, contentDescription = null) },
+                        label = { Text("Utilities") },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = BrandBlue, selectedTextColor = DeepBlue, indicatorColor = SoftBlue)
                     )
                 }
@@ -464,59 +413,132 @@ fun SDPhoneCleanerApp() {
             }
         ) { pad ->
             Box(modifier = Modifier.padding(pad).fillMaxSize()) {
-                when (currentNav) {
-                    0 -> DashboardTab(
-                        deviceSpace = deviceSpace,
+                when (val route = subRoute) {
+                    ActiveRoute.Home -> {
+                        when (bottomTab) {
+                            0 -> OverviewHubScreen(
+                                deviceSpace = deviceSpace,
+                                itemsList = itemsList,
+                                dupGroups = dupGroups,
+                                totalReclaimable = totalReclaimable,
+                                pinnedTools = pinnedTools,
+                                scanning = scanning,
+                                optimising = optimising,
+                                scanStatus = scanStatus,
+                                availableUpdate = availableUpdate,
+                                updateCheckMessage = updateCheckMessage,
+                                onOpenUpdate = { showUpdateDialog = true },
+                                onOptimise = {
+                                    scope.launch {
+                                        optimising = true
+                                        System.gc()
+                                        delay(750)
+                                        optimising = false
+                                        triggerSmartScan()
+                                    }
+                                },
+                                onSmartScan = { triggerSmartScan() },
+                                onOpenStorage = { subRoute = ActiveRoute.Storage("All") },
+                                onOpenViruses = { subRoute = ActiveRoute.Viruses },
+                                onOpenBoost = { subRoute = ActiveRoute.Boost },
+                                onOpenApps = { subRoute = ActiveRoute.AppMgr("manage") },
+                                onOpenTool = { openTool(it) },
+                                onEditTools = { showToolsEditor = true }
+                            )
+                            1 -> StorageAndSocialScreen(
+                                itemsList = itemsList,
+                                initialFilter = "All",
+                                selectedUris = selectedUris,
+                                onPickFolder = { folderPicker.launch(null) },
+                                onPreview = { previewItem = it },
+                                onToggle = { uri, checked ->
+                                    selectedUris = if (checked) selectedUris + uri else selectedUris - uri
+                                }
+                            )
+                            2 -> DuplicatesScreen(
+                                dupGroups = dupGroups,
+                                totalReclaimable = totalReclaimable,
+                                selectedUris = selectedUris,
+                                onSelectAllExtras = {
+                                    val extras = dupGroups.flatMap { it.items.drop(1) }.map { it.uri }.toSet()
+                                    selectedUris = selectedUris + extras
+                                },
+                                onClearSelection = { selectedUris = emptySet() },
+                                onPreview = { previewItem = it },
+                                onToggle = { uri, checked ->
+                                    selectedUris = if (checked) selectedUris + uri else selectedUris - uri
+                                }
+                            )
+                            3 -> AllUtilitiesScreen(
+                                pinnedTools = pinnedTools,
+                                onOpenTool = { openTool(it) },
+                                onEditTools = { showToolsEditor = true }
+                            )
+                        }
+                    }
+                    is ActiveRoute.Storage -> StorageAndSocialScreen(
                         itemsList = itemsList,
-                        catStats = catStats,
-                        dupGroups = dupGroups,
-                        totalReclaimable = totalReclaimable,
-                        largeCount = largeItems.size,
-                        largeBytes = largeItems.sumOf { it.sizeBytes },
-                        socialCount = socialItems.size,
-                        socialBytes = socialItems.sumOf { it.sizeBytes },
-                        scanning = scanning,
-                        scanStatus = scanStatus,
-                        availableUpdate = availableUpdate,
-                        updateCheckMessage = updateCheckMessage,
-                        onOpenUpdate = { showUpdateDialog = true },
-                        onSmartScan = { triggerSmartScan() },
-                        onDeepFolder = { folderPicker.launch(null) },
-                        onOpenCategory = { cat ->
-                            categoryFilter = cat
-                            currentNav = 1
-                        },
-                        onOpenDuplicates = { currentNav = 2 }
-                    )
-                    1 -> AllDataTab(
-                        items = filteredItems,
-                        categoryFilter = categoryFilter,
-                        searchQuery = searchQuery,
+                        initialFilter = route.filter,
                         selectedUris = selectedUris,
-                        onSelectCategory = { categoryFilter = it },
-                        onSearchChange = { searchQuery = it },
+                        onPickFolder = { folderPicker.launch(null) },
                         onPreview = { previewItem = it },
                         onToggle = { uri, checked ->
                             selectedUris = if (checked) selectedUris + uri else selectedUris - uri
-                        }
-                    )
-                    2 -> DuplicatesTab(
-                        dupGroups = dupGroups,
-                        totalReclaimable = totalReclaimable,
-                        selectedUris = selectedUris,
-                        onSelectAllExtras = {
-                            val extras = dupGroups.flatMap { it.items.drop(1) }.map { it.uri }.toSet()
-                            selectedUris = selectedUris + extras
                         },
-                        onClearSelection = { selectedUris = emptySet() },
-                        onPreview = { previewItem = it },
-                        onToggle = { uri, checked ->
-                            selectedUris = if (checked) selectedUris + uri else selectedUris - uri
-                        }
+                        onBack = { subRoute = ActiveRoute.Home }
                     )
+                    ActiveRoute.Viruses -> VirusRiskScreen(
+                        onBack = { subRoute = ActiveRoute.Home },
+                        onOpenStorage = { subRoute = ActiveRoute.Storage("All") },
+                        onOpenBoost = { subRoute = ActiveRoute.Boost }
+                    )
+                    ActiveRoute.Boost -> SystemBoostScreen(
+                        onBack = { subRoute = ActiveRoute.Home },
+                        onOpenStorage = { subRoute = ActiveRoute.Storage("All") },
+                        onOpenVirus = { subRoute = ActiveRoute.Viruses }
+                    )
+                    is ActiveRoute.AppMgr -> AppManagementScreen(
+                        mode = route.mode,
+                        onBack = { subRoute = ActiveRoute.Home }
+                    )
+                    ActiveRoute.DataUsage -> DataUsageScreen(onBack = { subRoute = ActiveRoute.Home })
+                    ActiveRoute.Battery -> BatteryHealthScreen(onBack = { subRoute = ActiveRoute.Home })
+                    ActiveRoute.Theft -> TheftProtectionScreen(onBack = { subRoute = ActiveRoute.Home })
+                    ActiveRoute.Engine -> SDEngineScreen(
+                        totalReclaimable = totalReclaimable,
+                        onBack = { subRoute = ActiveRoute.Home },
+                        onOpenDuplicates = { subRoute = ActiveRoute.Home; bottomTab = 2 }
+                    )
+                    ActiveRoute.Payment -> PaymentProtectionScreen(onBack = { subRoute = ActiveRoute.Home })
                 }
             }
         }
+    }
+
+    if (showToolsEditor) {
+        ToolsEditorDialog(
+            currentPinned = pinnedTools,
+            onDismiss = { showToolsEditor = false },
+            onSave = { updated ->
+                pinnedTools = updated
+                savePinnedTools(context, updated)
+                showToolsEditor = false
+            }
+        )
+    }
+
+    if (showMedicalDialog) {
+        MedicalCardDialog(
+            context = context,
+            onDismiss = { showMedicalDialog = false }
+        )
+    }
+
+    if (showAppLockDialog) {
+        AppLockDialog(
+            context = context,
+            onDismiss = { showAppLockDialog = false }
+        )
     }
 
     if (showUpdateDialog && availableUpdate != null) {
@@ -526,13 +548,7 @@ fun SDPhoneCleanerApp() {
             containerColor = Color.White,
             icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(34.dp)) },
             title = { Text("New Update Available!", color = DeepBlue, fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text(
-                    "${upd.title}\n\nTap below to download the latest ad-free S.D.PHONE CLEANER update directly.",
-                    fontSize = 13.sp,
-                    color = Color(0xFF334155)
-                )
-            },
+            text = { Text("${upd.title}\n\nTap Download to install the latest S.D.PHONE CLEANER update.", fontSize = 13.sp, color = Color(0xFF334155)) },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
@@ -545,44 +561,14 @@ fun SDPhoneCleanerApp() {
                     }
                 ) { Text("Download Update") }
             },
-            dismissButton = {
-                TextButton(onClick = { showUpdateDialog = false }) { Text("Later") }
-            }
+            dismissButton = { TextButton(onClick = { showUpdateDialog = false }) { Text("Later") } }
         )
     }
 
     previewItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { previewItem = null },
-            containerColor = Color.White,
-            title = { Text(item.name, fontWeight = FontWeight.Bold, color = DeepBlue, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    if (item.category == "Photos" || item.category == "Videos") {
-                        ThumbnailPreview(
-                            uri = item.uri,
-                            sizePx = 560,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(240.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                        )
-                        Spacer(Modifier.height(12.dp))
-                    }
-                    Surface(color = SoftBlue, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text("Category: ${item.category}", fontSize = 13.sp, color = DeepBlue, fontWeight = FontWeight.SemiBold)
-                            Text("Size: ${formatBytes(item.sizeBytes)}", fontSize = 13.sp, color = Color(0xFF1E293B))
-                            if (item.relPath.isNotBlank()) {
-                                Text("Location: ${item.relPath}", fontSize = 11.sp, color = Color(0xFF475569))
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { previewItem = null }) { Text("Close", color = BrandBlue, fontWeight = FontWeight.Bold) }
-            }
+        FilePreviewDialog(
+            item = item,
+            onDismiss = { previewItem = null }
         )
     }
 
@@ -596,7 +582,7 @@ fun SDPhoneCleanerApp() {
             text = {
                 Column {
                     Text(
-                        "S.D.PHONE CLEANER never deletes files automatically.\n\nSelected: ${selectedUris.size} file(s) • Total ${formatBytes(selectedTotal)}",
+                        "Review selected files before deleting:\n${selectedUris.size} item(s) • Total ${formatBytes(selectedTotal)}",
                         fontSize = 13.sp,
                         color = Color(0xFF334155)
                     )
@@ -672,44 +658,35 @@ fun SDPhoneCleanerApp() {
                     }
                 ) { Text("Grant Permission & Delete") }
             },
-            dismissButton = {
-                TextButton(onClick = { showPermissionDialog = false }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { showPermissionDialog = false }) { Text("Cancel") } }
         )
     }
 }
 
 @Composable
-private fun DashboardTab(
+private fun OverviewHubScreen(
     deviceSpace: DeviceSpaceInfo,
     itemsList: List<PhoneItem>,
-    catStats: Map<String, Pair<Int, Long>>,
     dupGroups: List<DuplicateGroup>,
     totalReclaimable: Long,
-    largeCount: Int,
-    largeBytes: Long,
-    socialCount: Int,
-    socialBytes: Long,
+    pinnedTools: List<ToolId>,
     scanning: Boolean,
+    optimising: Boolean,
     scanStatus: String,
     availableUpdate: UpdateInfo?,
     updateCheckMessage: String?,
     onOpenUpdate: () -> Unit,
+    onOptimise: () -> Unit,
     onSmartScan: () -> Unit,
-    onDeepFolder: () -> Unit,
-    onOpenCategory: (String) -> Unit,
-    onOpenDuplicates: () -> Unit
+    onOpenStorage: () -> Unit,
+    onOpenViruses: () -> Unit,
+    onOpenBoost: () -> Unit,
+    onOpenApps: () -> Unit,
+    onOpenTool: (ToolId) -> Unit,
+    onEditTools: () -> Unit
 ) {
     val usedPct = if (deviceSpace.totalBytes > 0) (deviceSpace.usedBytes.toFloat() / deviceSpace.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
-    val healthScore = (100 - (usedPct * 55).toInt() - (dupGroups.size * 3).coerceAtMost(25)).coerceIn(25, 99)
-
-    val pulseInf = rememberInfiniteTransition(label = "radar")
-    val radarAlpha by pulseInf.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.90f,
-        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
-        label = "alpha"
-    )
+    val scorePts = (98 - (usedPct * 42).toInt() - (dupGroups.size * 2).coerceAtMost(20)).coerceIn(35, 99)
 
     Column(
         modifier = Modifier
@@ -733,7 +710,7 @@ private fun DashboardTab(
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Update Ready: ${upd.title}", fontWeight = FontWeight.Bold, color = Color(0xFF065F46), fontSize = 13.sp)
-                        Text("Tap to download latest ad-free version", fontSize = 11.sp, color = Color(0xFF047857))
+                        Text("Tap to download latest version", fontSize = 11.sp, color = Color(0xFF047857))
                     }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = SafeGreen)
                 }
@@ -744,10 +721,10 @@ private fun DashboardTab(
             }
         }
 
-        // Futuristic Blue Hero Card
+        // Hero Score & Storage Card
         Card(
             shape = RoundedCornerShape(22.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(
@@ -756,19 +733,12 @@ private fun DashboardTab(
                     .background(Brush.linearGradient(listOf(DeepBlue, BrandBlue, CyanGlow)))
                     .padding(18.dp)
             ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(modifier = Modifier.size(98.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.size(100.dp), contentAlignment = Alignment.Center) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                if (scanning) {
-                                    drawCircle(
-                                        color = Color.White.copy(alpha = radarAlpha * 0.4f),
-                                        radius = size.minDimension * 0.52f,
-                                        style = Stroke(width = 6f)
-                                    )
-                                }
                                 drawArc(
-                                    color = Color.White.copy(alpha = 0.25f),
+                                    color = Color.White.copy(alpha = 0.26f),
                                     startAngle = -90f,
                                     sweepAngle = 360f,
                                     useCenter = false,
@@ -777,31 +747,37 @@ private fun DashboardTab(
                                 drawArc(
                                     color = Color.White,
                                     startAngle = -90f,
-                                    sweepAngle = 360f * usedPct,
+                                    sweepAngle = 360f * (scorePts / 100f),
                                     useCenter = false,
                                     style = Stroke(width = 18f, cap = StrokeCap.Round)
                                 )
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("${(usedPct * 100).toInt()}%", fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, color = Color.White)
-                                Text("USED", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold)
+                                Text("$scorePts", fontWeight = FontWeight.ExtraBold, fontSize = 26.sp, color = Color.White)
+                                Text("pts", fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold)
                             }
                         }
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
-                            Surface(color = Color.White.copy(alpha = 0.20f), shape = RoundedCornerShape(20.dp)) {
-                                Text(
-                                    "Health Score: $healthScore/100",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text("Total Storage: ${formatBytes(deviceSpace.totalBytes)}", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
-                            Text("Used: ${formatBytes(deviceSpace.usedBytes)}", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp)
-                            Text("Free: ${formatBytes(deviceSpace.freeBytes)}", color = Color(0xFFD1FAE5), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (scorePts >= 80) "System in Good Condition" else "Cleanup Recommended",
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "${formatBytes(deviceSpace.usedBytes)} / ${formatBytes(deviceSpace.totalBytes)} used",
+                                color = Color.White.copy(alpha = 0.94f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "${formatBytes(deviceSpace.freeBytes)} Free",
+                                color = Color(0xFFD1FAE5),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
@@ -809,211 +785,132 @@ private fun DashboardTab(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
-                            onClick = onSmartScan,
+                            onClick = onOptimise,
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = DeepBlue),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(24.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Smart Scan", fontWeight = FontWeight.ExtraBold)
+                            Text(if (optimising) "Optimising..." else "Optimise", fontWeight = FontWeight.ExtraBold)
                         }
                         OutlinedButton(
-                            onClick = onDeepFolder,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.8f)),
+                            onClick = onSmartScan,
+                            shape = RoundedCornerShape(24.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.2.dp, Color.White.copy(alpha = 0.8f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Pick Folder", fontWeight = FontWeight.Bold)
+                            Text("Smart Scan", fontWeight = FontWeight.Bold)
                         }
                     }
 
-                    if (scanning) {
-                        Spacer(Modifier.height(10.dp))
+                    if (scanning || optimising) {
+                        Spacer(Modifier.height(8.dp))
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)),
                             color = Color.White,
                             trackColor = Color.White.copy(alpha = 0.3f)
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(scanStatus, fontSize = 12.sp, color = Color.White.copy(alpha = 0.95f))
+                    Spacer(Modifier.height(6.dp))
+                    Text(scanStatus, fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.92f))
                 }
             }
         }
 
-        if (itemsList.isNotEmpty()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = GlassWhite),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().border(1.dp, BorderBlue, RoundedCornerShape(16.dp))
+        // 2x2 Core Hub Cards
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            HubCard(
+                title = "Storage cleanup",
+                subtitle = "${formatBytes(deviceSpace.usedBytes)} / ${formatBytes(deviceSpace.totalBytes)}",
+                icon = Icons.Rounded.CleaningServices,
+                tint = BrandBlue,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenStorage
+            )
+            HubCard(
+                title = "Viruses & risks",
+                subtitle = "Scan third-party APKs",
+                icon = Icons.Rounded.GppGood,
+                tint = SafeGreen,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenViruses
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            HubCard(
+                title = "System boost",
+                subtitle = "Improve RAM & speed",
+                icon = Icons.Rounded.RocketLaunch,
+                tint = SkyBlue,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenBoost
+            )
+            HubCard(
+                title = "App management",
+                subtitle = "Data, sources & size",
+                icon = Icons.Rounded.Apps,
+                tint = Color(0xFF6366F1),
+                modifier = Modifier.weight(1f),
+                onClick = onOpenApps
+            )
+        }
+
+        // Tools Section + Edit Button
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text("Tools", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF0F172A))
+            Spacer(Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onEditTools() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                Column(Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Live Storage Breakdown", fontWeight = FontWeight.ExtraBold, color = DeepBlue, fontSize = 14.sp)
-                        Spacer(Modifier.weight(1f))
-                        Text("${formatBytes(itemsList.sumOf { it.sizeBytes })} • ${itemsList.size} files", fontSize = 12.sp, color = Color(0xFF475569), fontWeight = FontWeight.SemiBold)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    CategoryBar(catStats)
-                }
+                Text("Edit", color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Rounded.Edit, contentDescription = "Edit tools", tint = BrandBlue, modifier = Modifier.size(16.dp))
             }
         }
 
-        Text("Smart Quick Wins (Better Than Phone Manager)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF0F172A))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            QuickWinCard(
-                title = "Duplicates",
-                subtitle = if (dupGroups.isEmpty()) "Exact + Similar" else "${dupGroups.size} grp • ${formatBytes(totalReclaimable)}",
-                icon = Icons.Rounded.PhotoLibrary,
-                accent = BrandBlue,
-                highlight = true,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenDuplicates
-            )
-            QuickWinCard(
-                title = "Social / WA",
-                subtitle = "$socialCount item(s) • ${formatBytes(socialBytes)}",
-                icon = Icons.Rounded.ChatBubbleOutline,
-                accent = CyanGlow,
-                highlight = false,
-                modifier = Modifier.weight(1f),
-                onClick = { onOpenCategory("Social/Screenshots") }
-            )
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            QuickWinCard(
-                title = "Large >10MB",
-                subtitle = "$largeCount item(s) • ${formatBytes(largeBytes)}",
-                icon = Icons.Rounded.Storage,
-                accent = SkyBlue,
-                highlight = false,
-                modifier = Modifier.weight(1f),
-                onClick = { onOpenCategory("Large (>10MB)") }
-            )
-            val (apkCnt, apkBytes) = catStats["APKs"] ?: (0 to 0L)
-            QuickWinCard(
-                title = "APK Installers",
-                subtitle = "$apkCnt file(s) • ${formatBytes(apkBytes)}",
-                icon = Icons.Rounded.Android,
-                accent = Color(0xFF6366F1),
-                highlight = false,
-                modifier = Modifier.weight(1f),
-                onClick = { onOpenCategory("APKs") }
-            )
-        }
-
-        Text("All Categories", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF0F172A))
-
-        val cardSpecs = listOf(
-            Triple("Photos", Icons.Rounded.Image, BrandBlue),
-            Triple("Videos", Icons.Rounded.Videocam, SkyBlue),
-            Triple("APKs", Icons.Rounded.Android, Color(0xFF6366F1)),
-            Triple("Audio", Icons.Rounded.MusicNote, Color(0xFF14B8A6)),
-            Triple("Files & Docs", Icons.Rounded.Description, Color(0xFF64748B))
-        )
-
-        cardSpecs.chunked(2).forEach { pair ->
+        pinnedTools.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                pair.forEach { (cat, icon, tint) ->
-                    val (cnt, bytes) = catStats[cat] ?: (0 to 0L)
-                    CategoryStatCard(
-                        title = cat,
-                        sizeText = formatBytes(bytes),
-                        countText = "$cnt file(s)",
-                        icon = icon,
-                        tint = tint,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onOpenCategory(cat) }
-                    )
+                pair.forEach { tool ->
+                    ToolPillCard(tool = tool, modifier = Modifier.weight(1f), onClick = { onOpenTool(tool) })
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
 
-        Surface(
-            color = GlassWhite,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().border(1.dp, BorderBlue, RoundedCornerShape(14.dp))
-        ) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
-                Icon(Icons.Rounded.Shield, contentDescription = null, tint = SafeGreen)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "100% Ad-Free & Permission-Safe: Zero trackers, zero forced ads, and never deletes any file without your explicit permission.",
-                    fontSize = 12.sp,
-                    color = Color(0xFF334155)
-                )
+        if (dupGroups.isNotEmpty()) {
+            Surface(
+                color = SoftBlue,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, BorderBlue, RoundedCornerShape(14.dp))
+                    .clickable { onOpenTool(ToolId.DEEP_CLEANUP) }
+            ) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.AutoAwesomeMotion, contentDescription = null, tint = DeepBlue)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "${dupGroups.size} duplicate group(s) found • Can free ${formatBytes(totalReclaimable)}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = DeepBlue,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DeepBlue)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun QuickWinCard(
+private fun HubCard(
     title: String,
     subtitle: String,
-    icon: ImageVector,
-    accent: Color,
-    highlight: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = if (highlight) SoftBlue.copy(alpha = 0.94f) else GlassWhite),
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier
-            .border(1.dp, if (highlight) Color(0xFF93C5FD) else BorderBlue, RoundedCornerShape(16.dp))
-            .clickable { onClick() }
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Icon(icon, contentDescription = null, tint = accent)
-            Spacer(Modifier.height(6.dp))
-            Text(title, fontWeight = FontWeight.ExtraBold, color = DeepBlue, fontSize = 14.sp)
-            Text(subtitle, fontSize = 11.sp, color = Color(0xFF334155), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable
-private fun CategoryBar(catStats: Map<String, Pair<Int, Long>>) {
-    val colors = listOf(
-        "Photos" to BrandBlue,
-        "Videos" to SkyBlue,
-        "APKs" to Color(0xFF6366F1),
-        "Audio" to Color(0xFF14B8A6),
-        "Files & Docs" to Color(0xFF64748B)
-    )
-    val total = colors.sumOf { (c, _) -> catStats[c]?.second ?: 0L }
-    if (total <= 0L) return
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(14.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFFE2E8F0))
-    ) {
-        colors.forEach { (cat, col) ->
-            val bytes = catStats[cat]?.second ?: 0L
-            if (bytes > 0L) {
-                val weight = (bytes.toFloat() / total.toFloat()).coerceAtLeast(0.03f)
-                Box(modifier = Modifier.fillMaxHeight().weight(weight).background(col))
-            }
-        }
-    }
-}
-
-@Composable
-private fun CategoryStatCard(
-    title: String,
-    sizeText: String,
-    countText: String,
     icon: ImageVector,
     tint: Color,
     modifier: Modifier,
@@ -1021,78 +918,109 @@ private fun CategoryStatCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = GlassWhite),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(18.dp),
         modifier = modifier
-            .border(1.dp, BorderBlue, RoundedCornerShape(16.dp))
+            .border(1.dp, BorderBlue, RoundedCornerShape(18.dp))
             .clickable { onClick() }
     ) {
         Column(Modifier.padding(14.dp)) {
             Box(
-                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.14f)),
+                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
             }
-            Spacer(Modifier.height(8.dp))
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF334155), maxLines = 1)
-            Text(sizeText, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = DeepBlue)
-            Text(countText, fontSize = 11.sp, color = Color(0xFF64748B))
+            Spacer(Modifier.height(10.dp))
+            Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF0F172A), maxLines = 1)
+            Text(subtitle, fontSize = 11.sp, color = Color(0xFF64748B), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun AllDataTab(
-    items: List<PhoneItem>,
-    categoryFilter: String,
-    searchQuery: String,
-    selectedUris: Set<Uri>,
-    onSelectCategory: (String) -> Unit,
-    onSearchChange: (String) -> Unit,
-    onPreview: (PhoneItem) -> Unit,
-    onToggle: (Uri, Boolean) -> Unit
+fun ToolIconFor(tool: ToolId): ImageVector {
+    return when (tool) {
+        ToolId.DATA_USAGE -> Icons.Rounded.DataUsage
+        ToolId.BATTERY -> Icons.Rounded.BatteryChargingFull
+        ToolId.DEEP_CLEANUP -> Icons.Rounded.CleaningServices
+        ToolId.THEFT_PROTECTION -> Icons.Rounded.Security
+        ToolId.SD_ENGINE -> Icons.Rounded.Hub
+        ToolId.PAYMENT_PROTECTION -> Icons.Rounded.VerifiedUser
+        ToolId.APP_LOCK -> Icons.Rounded.Lock
+        ToolId.PRIVATE_SAFE -> Icons.Rounded.FolderShared
+        ToolId.APP_PERMISSIONS -> Icons.Rounded.AdminPanelSettings
+        ToolId.EMERGENCY_SOS -> Icons.Rounded.Warning
+        ToolId.MEDICAL_INFO -> Icons.Rounded.MedicalServices
+        ToolId.INSTALL_SOURCES -> Icons.Rounded.Android
+        ToolId.RECOVER_SYSTEM -> Icons.Rounded.Restore
+        ToolId.APP_CLONER -> Icons.Rounded.ContentCopy
+        ToolId.MULTIPLE_USERS -> Icons.Rounded.Group
+        ToolId.KID_SPACE -> Icons.Rounded.ChildCare
+        ToolId.ALL_APPS -> Icons.Rounded.Apps
+    }
+}
+
+@Composable
+private fun ToolPillCard(tool: ToolId, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        color = GlassWhite,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+            .border(1.dp, BorderBlue, RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(ToolIconFor(tool), contentDescription = null, tint = BrandBlue, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(tool.title, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = Color(0xFF0F172A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun AllUtilitiesScreen(
+    pinnedTools: List<ToolId>,
+    onOpenTool: (ToolId) -> Unit,
+    onEditTools: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().padding(14.dp)) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchChange,
-            placeholder = { Text("Search filename, WhatsApp, .apk, .mp4...") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = BrandBlue) },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().background(GlassWhite, RoundedCornerShape(14.dp))
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            listOf("All", "Photos", "Videos", "APKs", "Audio", "Files & Docs", "Social/Screenshots", "Large (>10MB)").forEach { cat ->
-                FilterChip(
-                    selected = categoryFilter == cat,
-                    onClick = { onSelectCategory(cat) },
-                    label = { Text(cat, fontSize = 12.sp) }
-                )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("All Tools & Utilities", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = DeepBlue, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = onEditTools, shape = RoundedCornerShape(10.dp)) {
+                Text("Edit Home Tools", fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        if (items.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Surface(color = GlassWhite, shape = RoundedCornerShape(14.dp)) {
-                    Text("No matching files yet. Tap Overview → Smart Scan.", color = Color(0xFF475569), modifier = Modifier.padding(16.dp))
-                }
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-                items(items.take(400), key = { it.uri.toString() }) { item ->
-                    FileRowCard(
-                        item = item,
-                        checked = item.uri in selectedUris,
-                        tagText = null,
-                        onPreview = { onPreview(item) },
-                        onToggle = { onToggle(item.uri, it) }
-                    )
+
+        val groups = listOf("Core", "Security", "Privacy", "Apps", "Utilities")
+        groups.forEach { grp ->
+            val tools = ToolId.entries.filter { it.group == grp }
+            Text(grp, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF475569))
+            tools.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    pair.forEach { t ->
+                        Surface(
+                            color = GlassWhite,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .border(1.dp, if (t in pinnedTools) BrandBlue else BorderBlue, RoundedCornerShape(14.dp))
+                                .clickable { onOpenTool(t) }
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Icon(ToolIconFor(t), contentDescription = null, tint = BrandBlue, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.height(6.dp))
+                                Text(t.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(t.subtitle, fontSize = 10.5.sp, color = Color(0xFF64748B), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -1100,7 +1028,7 @@ private fun AllDataTab(
 }
 
 @Composable
-private fun DuplicatesTab(
+private fun DuplicatesScreen(
     dupGroups: List<DuplicateGroup>,
     totalReclaimable: Long,
     selectedUris: Set<Uri>,
@@ -1143,7 +1071,7 @@ private fun DuplicatesTab(
         if (dupGroups.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Surface(color = GlassWhite, shape = RoundedCornerShape(14.dp)) {
-                    Text("Run Smart Scan from Overview to detect exact & similar photos/files.", color = Color(0xFF475569), modifier = Modifier.padding(16.dp))
+                    Text("Run Smart Scan from Home to detect exact & similar photos/files.", color = Color(0xFF475569), modifier = Modifier.padding(16.dp))
                 }
             }
         } else {
@@ -1193,348 +1121,745 @@ private fun DuplicatesTab(
 }
 
 @Composable
-private fun ThumbnailPreview(uri: Uri, sizePx: Int, modifier: Modifier) {
-    val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uri) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null).asImageBitmap()
-                } else {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        val opts = BitmapFactory.Options().apply { inSampleSize = 6 }
-                        BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+private fun ToolsEditorDialog(
+    currentPinned: List<ToolId>,
+    onDismiss: () -> Unit,
+    onSave: (List<ToolId>) -> Unit
+) {
+    var selected by remember { mutableStateOf(currentPinned.toMutableList()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        title = { Text("Add / Edit Home Tools", fontWeight = FontWeight.ExtraBold, color = DeepBlue) },
+        text = {
+            Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Tap a tool to pin or remove it from Home:", fontSize = 12.sp, color = Color(0xFF475569))
+                ToolId.entries.forEach { tool ->
+                    val isPinned = tool in selected
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isPinned) SoftBlue else Color(0xFFF8FAFC))
+                            .border(1.dp, if (isPinned) BrandBlue else Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
+                            .clickable {
+                                val next = selected.toMutableList()
+                                if (isPinned) next.remove(tool) else next.add(tool)
+                                selected = next
+                            }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(ToolIconFor(tool), contentDescription = null, tint = BrandBlue, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(tool.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(tool.subtitle, fontSize = 11.sp, color = Color.Gray)
+                        }
+                        Icon(
+                            if (isPinned) Icons.Rounded.RemoveCircle else Icons.Rounded.AddCircle,
+                            contentDescription = null,
+                            tint = if (isPinned) DangerRed else BrandBlue
+                        )
                     }
                 }
-            } catch (_: Exception) {
-                null
             }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(selected.ifEmpty { DEFAULT_PINNED_TOOLS }) }, colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)) {
+                Text("Save Tools")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun MedicalCardDialog(context: Context, onDismiss: () -> Unit) {
+    val existing = remember { loadMedicalCard(context) }
+    var name by remember { mutableStateOf(existing.name) }
+    var blood by remember { mutableStateOf(existing.bloodGroup) }
+    var contact by remember { mutableStateOf(existing.emergencyContact) }
+    var notes by remember { mutableStateOf(existing.notes) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        title = { Text("Emergency Medical Info", fontWeight = FontWeight.ExtraBold, color = DeepBlue) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name") }, singleLine = true)
+                OutlinedTextField(value = blood, onValueChange = { blood = it }, label = { Text("Blood Group (e.g. O+)") }, singleLine = true)
+                OutlinedTextField(value = contact, onValueChange = { contact = it }, label = { Text("Emergency Phone") }, singleLine = true)
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Allergies / Conditions") })
+                TextButton(onClick = { openSystemSettings(context, "android.settings.MEDICAL_INFO_SETTINGS", Settings.ACTION_SECURITY_SETTINGS) }) {
+                    Text("Open Android System Medical Info >", fontSize = 12.sp, color = BrandBlue)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    saveMedicalCard(context, MedicalCardData(name, blood, contact, notes))
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
+            ) { Text("Save Card") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
+@Composable
+private fun FilePreviewDialog(item: PhoneItem, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val lower = item.name.lowercase()
+    val isVideo = item.category == "Videos"
+    val isAudio = item.category == "Audio"
+    val isPhoto = item.category == "Photos"
+    val isPdf = lower.endsWith(".pdf")
+    val isText = lower.endsWith(".txt") || lower.endsWith(".csv") || lower.endsWith(".json") ||
+        lower.endsWith(".xml") || lower.endsWith(".log") || lower.endsWith(".md") ||
+        lower.endsWith(".html") || lower.endsWith(".py") || lower.endsWith(".kt") || lower.endsWith(".js")
+
+    fun openExternally() {
+        try {
+            val mime = context.contentResolver.getType(item.uri) ?: when {
+                isVideo -> "video/*"
+                isAudio -> "audio/*"
+                isPhoto -> "image/*"
+                isPdf -> "application/pdf"
+                isText -> "text/plain"
+                else -> "*/*"
+            }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(item.uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Open with"))
+        } catch (_: Exception) {
+            Toast.makeText(context, "No viewer app found for ${item.name}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap!!,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-        )
-    } else {
-        Box(modifier = modifier.background(SoftBlue), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Image, contentDescription = null, tint = BrandBlue)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .border(1.5.dp, BorderBlue, RoundedCornerShape(22.dp))
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        item.name,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = DeepBlue,
+                        fontSize = 15.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = DeepBlue)
+                    }
+                }
+
+                when {
+                    isPhoto -> {
+                        ThumbnailPreview(
+                            uri = item.uri,
+                            sizePx = 720,
+                            modifier = Modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(14.dp))
+                        )
+                    }
+
+                    isVideo -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.Black)
+                        ) {
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize(),
+                                factory = { ctx ->
+                                    VideoView(ctx).apply {
+                                        val controller = MediaController(ctx)
+                                        controller.setAnchorView(this)
+                                        setMediaController(controller)
+                                        setVideoURI(item.uri)
+                                        setOnPreparedListener { mp ->
+                                            mp.isLooping = true
+                                            start()
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    isAudio -> {
+                        var isPlaying by remember(item.uri) { mutableStateOf(false) }
+                        var durationMs by remember(item.uri) { mutableStateOf(1) }
+                        var positionMs by remember(item.uri) { mutableStateOf(0) }
+                        var audioError by remember(item.uri) { mutableStateOf<String?>(null) }
+
+                        val player = remember(item.uri) {
+                            try {
+                                MediaPlayer().apply {
+                                    setDataSource(context, item.uri)
+                                    prepare()
+                                    durationMs = duration.coerceAtLeast(1)
+                                    start()
+                                    isPlaying = true
+                                    setOnCompletionListener { isPlaying = false }
+                                }
+                            } catch (e: Exception) {
+                                audioError = "Preview blocked by codec — tap Open File below"
+                                null
+                            }
+                        }
+
+                        DisposableEffect(item.uri) {
+                            onDispose {
+                                try {
+                                    player?.stop()
+                                    player?.release()
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+
+                        LaunchedEffect(isPlaying, player) {
+                            while (isPlaying && player != null) {
+                                try {
+                                    positionMs = player.currentPosition
+                                    if (!player.isPlaying) isPlaying = false
+                                } catch (_: Exception) {
+                                    break
+                                }
+                                delay(250)
+                            }
+                        }
+
+                        Surface(color = SoftBlue, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(42.dp))
+                                Spacer(Modifier.height(6.dp))
+                                if (audioError != null) {
+                                    Text(audioError!!, fontSize = 12.sp, color = DangerRed)
+                                } else {
+                                    Slider(
+                                        value = positionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
+                                        onValueChange = { pos ->
+                                            positionMs = pos.toInt()
+                                            try { player?.seekTo(positionMs) } catch (_: Exception) {}
+                                        },
+                                        valueRange = 0f..durationMs.toFloat()
+                                    )
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${positionMs / 1000}s", fontSize = 11.sp, color = DeepBlue)
+                                        Text("${durationMs / 1000}s", fontSize = 11.sp, color = DeepBlue)
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            if (player != null) {
+                                                if (player.isPlaying) {
+                                                    player.pause()
+                                                    isPlaying = false
+                                                } else {
+                                                    player.start()
+                                                    isPlaying = true
+                                                }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isPlaying) "Pause Audio" else "Play Audio")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    isPdf -> {
+                        var pageIndex by remember(item.uri) { mutableStateOf(0) }
+                        var pageCount by remember(item.uri) { mutableStateOf(0) }
+                        var pdfBitmap by remember(item.uri, pageIndex) { mutableStateOf<Bitmap?>(null) }
+
+                        LaunchedEffect(item.uri, pageIndex) {
+                            withContext(Dispatchers.IO) {
+                                try {
+                                    context.contentResolver.openFileDescriptor(item.uri, "r")?.use { pfd ->
+                                        PdfRenderer(pfd).use { renderer ->
+                                            pageCount = renderer.pageCount
+                                            if (pageCount > 0) {
+                                                val safeIdx = pageIndex.coerceIn(0, pageCount - 1)
+                                                renderer.openPage(safeIdx).use { page ->
+                                                    val bmp = Bitmap.createBitmap(
+                                                        page.width.coerceAtLeast(1) * 2,
+                                                        page.height.coerceAtLeast(1) * 2,
+                                                        Bitmap.Config.ARGB_8888
+                                                    )
+                                                    bmp.eraseColor(android.graphics.Color.WHITE)
+                                                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                                    pdfBitmap = bmp
+                                                }
+                                            }
+                                        }
+                                    }
+                                } catch (_: Exception) {
+                                    pdfBitmap = null
+                                }
+                            }
+                        }
+
+                        if (pdfBitmap != null) {
+                            Image(
+                                bitmap = pdfBitmap!!.asImageBitmap(),
+                                contentDescription = "PDF Page",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(320.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, BorderBlue, RoundedCornerShape(12.dp))
+                            )
+                            if (pageCount > 1) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(onClick = { if (pageIndex > 0) pageIndex-- }, enabled = pageIndex > 0) {
+                                        Text("Prev")
+                                    }
+                                    Text("Page ${pageIndex + 1} / $pageCount", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = DeepBlue)
+                                    OutlinedButton(onClick = { if (pageIndex < pageCount - 1) pageIndex++ }, enabled = pageIndex < pageCount - 1) {
+                                        Text("Next")
+                                    }
+                                }
+                            }
+                        } else {
+                            Surface(color = SoftBlue, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text("Tap Open File below to view this PDF document.", Modifier.padding(14.dp), fontSize = 12.sp, color = DeepBlue)
+                            }
+                        }
+                    }
+
+                    isText -> {
+                        val content by produceState(initialValue = "Loading document...", key1 = item.uri) {
+                            value = withContext(Dispatchers.IO) {
+                                try {
+                                    context.contentResolver.openInputStream(item.uri)?.use { stream ->
+                                        val buf = ByteArray(16384)
+                                        val read = stream.read(buf)
+                                        if (read > 0) String(buf, 0, read, Charsets.UTF_8) else "(Empty document)"
+                                    } ?: "Unable to read document"
+                                } catch (_: Exception) {
+                                    "Preview unavailable — tap Open File below"
+                                }
+                            }
+                        }
+                        Surface(
+                            color = Color(0xFFF8FAFC),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp).border(1.dp, BorderBlue, RoundedCornerShape(12.dp))
+                        ) {
+                            Text(
+                                content,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFF0F172A),
+                                modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState())
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Surface(color = SoftBlue, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Description, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(34.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text("Tap Open File below to open with your phone's document or APK viewer.", fontSize = 12.sp, color = DeepBlue)
+                            }
+                        }
+                    }
+                }
+
+                Surface(color = SoftBlue, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text("Category: ${item.category}${if (item.socialSource.isNotEmpty()) " (${item.socialSource})" else ""}", fontSize = 12.sp, color = DeepBlue, fontWeight = FontWeight.SemiBold)
+                        Text("Size: ${formatBytes(item.sizeBytes)}", fontSize = 12.sp, color = Color(0xFF1E293B))
+                        if (item.relPath.isNotBlank()) {
+                            Text("Folder: ${item.relPath}", fontSize = 11.sp, color = Color(0xFF475569))
+                        }
+                    }
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { openExternally() }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp)) {
+                        Text("Open File", color = DeepBlue, fontWeight = FontWeight.Bold)
+                    }
+                    Button(onClick = onDismiss, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = BrandBlue), shape = RoundedCornerShape(10.dp)) {
+                        Text("Close")
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun FileRowCard(
-    item: PhoneItem,
-    checked: Boolean,
-    tagText: String?,
-    onPreview: () -> Unit,
-    onToggle: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.94f))
-            .border(1.dp, Color(0xFFDCE6F5), RoundedCornerShape(12.dp))
-            .clickable { onPreview() }
-            .padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Checkbox(checked = checked, onCheckedChange = onToggle)
-        if (item.category == "Photos" || item.category == "Videos") {
-            ThumbnailPreview(
-                uri = item.uri,
-                sizePx = 128,
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
-            )
-            Spacer(Modifier.width(10.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(item.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${item.category} • ${formatBytes(item.sizeBytes)}", fontSize = 11.sp, color = Color(0xFF64748B))
-                if (tagText != null) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        tagText,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (tagText == "Keep Best") SafeGreen else DangerRed
-                    )
+private fun AppLockDialog(context: Context, onDismiss: () -> Unit) {
+    var pin by remember { mutableStateOf(loadVaultPin(context)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        title = { Text("App Lock & Privacy", fontWeight = FontWeight.ExtraBold, color = DeepBlue) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Set a 4-digit PIN for S.D.PHONE CLEANER or open your phone's system App Lock settings:", fontSize = 12.sp, color = Color(0xFF334155))
+                OutlinedTextField(value = pin, onValueChange = { if (it.length <= 6) pin = it }, label = { Text("Vault PIN") }, singleLine = true)
+                TextButton(onClick = { openSystemSettings(context, "com.oplus.safe.permission.APP_LOCK", Settings.ACTION_SECURITY_SETTINGS) }) {
+                    Text("Open System App Lock Settings >", fontSize = 12.sp, color = BrandBlue)
                 }
             }
-        }
-    }
-}
-
-private fun isSocialOrScreenshot(item: PhoneItem): Boolean {
-    val combined = "${item.name} ${item.relPath}".lowercase()
-    return listOf("whatsapp", "wa0", "screenshot", "telegram", "instagram", "facebook").any { it in combined }
-}
-
-private suspend fun checkLatestRelease(currentBuild: Int): UpdateInfo? = withContext(Dispatchers.IO) {
-    try {
-        val conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 5000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "SD-PHONE-CLEANER")
-        }
-        if (conn.responseCode != 200) return@withContext null
-        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        val body = json.optString("body", "")
-        val match = Regex("BUILD:(\\d+)").find(body)
-        val remoteBuild = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return@withContext null
-        if (remoteBuild <= currentBuild) return@withContext null
-
-        val assets = json.optJSONArray("assets") ?: return@withContext null
-        var apkUrl: String? = null
-        for (i in 0 until assets.length()) {
-            val asset = assets.getJSONObject(i)
-            val name = asset.optString("name", "")
-            if (name.endsWith(".apk", ignoreCase = true)) {
-                apkUrl = asset.optString("browser_download_url", "")
-                break
+        },
+        confirmButton = {
+            Button(onClick = { saveVaultPin(context, pin); onDismiss() }, colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)) {
+                Text("Save PIN")
             }
-        }
-        if (apkUrl.isNullOrBlank()) return@withContext null
-        UpdateInfo(
-            latestBuild = remoteBuild,
-            title = json.optString("name", "S.D.PHONE CLEANER Update"),
-            downloadUrl = apkUrl
-        )
-    } catch (_: Exception) {
-        null
-    }
-}
-
-private fun readDeviceSpace(context: Context): DeviceSpaceInfo {
-    try {
-        val ssm = context.getSystemService(StorageStatsManager::class.java)
-        if (ssm != null) {
-            val total = ssm.getTotalBytes(StorageManager.UUID_DEFAULT)
-            val free = ssm.getFreeBytes(StorageManager.UUID_DEFAULT)
-            if (total > 0L) {
-                return DeviceSpaceInfo(totalBytes = total, freeBytes = free, usedBytes = (total - free).coerceAtLeast(0L))
-            }
-        }
-    } catch (_: Exception) {
-    }
-    return try {
-        val stat = StatFs(Environment.getDataDirectory().path)
-        val total = stat.totalBytes
-        val free = stat.availableBytes
-        DeviceSpaceInfo(totalBytes = total, freeBytes = free, usedBytes = (total - free).coerceAtLeast(0L))
-    } catch (_: Exception) {
-        DeviceSpaceInfo(0L, 0L, 0L)
-    }
-}
-
-private fun rebuildDupGroupsAfterDelete(groups: List<DuplicateGroup>, deleted: Set<Uri>): List<DuplicateGroup> {
-    return groups.mapNotNull { g ->
-        val remaining = g.items.filterNot { it.uri in deleted }
-        if (remaining.size >= 2) g.copy(items = remaining) else null
-    }
-}
-
-private fun classifyName(name: String): String {
-    val ext = name.substringAfterLast('.', "").lowercase()
-    return when (ext) {
-        "jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp" -> "Photos"
-        "mp4", "mkv", "mov", "avi", "3gp", "webm", "m4v" -> "Videos"
-        "apk", "xapk", "apks" -> "APKs"
-        "mp3", "wav", "m4a", "aac", "ogg", "flac", "opus" -> "Audio"
-        else -> "Files & Docs"
-    }
-}
-
-private fun formatBytes(b: Long): String {
-    if (b < 1024) return "$b B"
-    val kb = b / 1024.0
-    if (kb < 1024) return "%.1f KB".format(kb)
-    val mb = kb / 1024.0
-    if (mb < 1024) return "%.2f MB".format(mb)
-    val gb = mb / 1024.0
-    return "%.2f GB".format(gb)
-}
-
-private suspend fun scanMediaStore(context: Context): List<PhoneItem> = withContext(Dispatchers.IO) {
-    val out = mutableListOf<PhoneItem>()
-    val seen = HashSet<String>()
-    val collections = listOf(
-        MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Photos",
-        MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Videos",
-        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "Audio"
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
-    val relColName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH else null
-    val baseProj = if (relColName != null) {
-        arrayOf(
-            MediaStore.MediaColumns._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.DATE_MODIFIED,
-            relColName
-        )
-    } else {
-        arrayOf(
-            MediaStore.MediaColumns._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.DATE_MODIFIED
-        )
-    }
-    for ((uri, cat) in collections) {
-        context.contentResolver.query(uri, baseProj, null, null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
-            val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-            val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-            val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-            val modCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
-            val relCol = if (relColName != null) c.getColumnIndex(relColName) else -1
-            while (c.moveToNext()) {
-                val itemUri = ContentUris.withAppendedId(uri, c.getLong(idCol))
-                val key = itemUri.toString()
-                if (seen.add(key)) {
-                    out.add(
-                        PhoneItem(
-                            uri = itemUri,
-                            name = c.getString(nameCol) ?: "file",
-                            category = cat,
-                            sizeBytes = c.getLong(sizeCol),
-                            modifiedSec = c.getLong(modCol),
-                            relPath = if (relCol >= 0) (c.getString(relCol) ?: "") else ""
-                        )
-                    )
-                }
+}
+
+@Composable
+private fun FilePreviewDialog(item: PhoneItem, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val lower = item.name.lowercase()
+    val isVideo = item.category == "Videos"
+    val isAudio = item.category == "Audio"
+    val isPhoto = item.category == "Photos"
+    val isPdf = lower.endsWith(".pdf")
+    val isText = lower.endsWith(".txt") || lower.endsWith(".csv") || lower.endsWith(".json") ||
+        lower.endsWith(".xml") || lower.endsWith(".log") || lower.endsWith(".md") ||
+        lower.endsWith(".html") || lower.endsWith(".py") || lower.endsWith(".kt") || lower.endsWith(".js")
+
+    fun openExternally() {
+        try {
+            val mime = context.contentResolver.getType(item.uri) ?: when {
+                isVideo -> "video/*"
+                isAudio -> "audio/*"
+                isPhoto -> "image/*"
+                isPdf -> "application/pdf"
+                isText -> "text/plain"
+                else -> "*/*"
             }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(item.uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Open with"))
+        } catch (_: Exception) {
+            Toast.makeText(context, "No viewer app found for ${item.name}", Toast.LENGTH_SHORT).show()
         }
     }
-    try {
-        val filesUri = MediaStore.Files.getContentUri("external")
-        context.contentResolver.query(filesUri, baseProj, "${MediaStore.MediaColumns.SIZE} > 0", null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
-            val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-            val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-            val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-            val modCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
-            val relCol = if (relColName != null) c.getColumnIndex(relColName) else -1
-            var count = 0
-            while (c.moveToNext() && count < 1500) {
-                val name = c.getString(nameCol) ?: continue
-                val cat = classifyName(name)
-                if (cat == "APKs" || cat == "Files & Docs") {
-                    val itemUri = ContentUris.withAppendedId(filesUri, c.getLong(idCol))
-                    if (seen.add(itemUri.toString())) {
-                        out.add(
-                            PhoneItem(
-                                uri = itemUri,
-                                name = name,
-                                category = cat,
-                                sizeBytes = c.getLong(sizeCol),
-                                modifiedSec = c.getLong(modCol),
-                                relPath = if (relCol >= 0) (c.getString(relCol) ?: "") else ""
-                            )
-                        )
-                        count++
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .border(1.5.dp, BorderBlue, RoundedCornerShape(22.dp))
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        item.name,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = DeepBlue,
+                        fontSize = 15.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = DeepBlue)
                     }
                 }
-            }
-        }
-    } catch (_: Exception) {
-    }
-    out
-}
 
-private fun computeDHash64(context: Context, uri: Uri): Long? {
-    return try {
-        val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            context.contentResolver.loadThumbnail(uri, Size(96, 96), null)
-        } else {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
-                BitmapFactory.decodeStream(stream, null, opts)
-            }
-        } ?: return null
-        val scaled = Bitmap.createScaledBitmap(bmp, 9, 8, true)
-        var hash = 0L
-        var bit = 0
-        for (y in 0 until 8) {
-            for (x in 0 until 8) {
-                val p1 = scaled.getPixel(x, y)
-                val p2 = scaled.getPixel(x + 1, y)
-                val l1 = ((p1 shr 16) and 0xFF) * 30 + ((p1 shr 8) and 0xFF) * 59 + (p1 and 0xFF) * 11
-                val l2 = ((p2 shr 16) and 0xFF) * 30 + ((p2 shr 8) and 0xFF) * 59 + (p2 and 0xFF) * 11
-                if (l1 > l2) hash = hash or (1L shl bit)
-                bit++
-            }
-        }
-        hash
-    } catch (_: Exception) {
-        null
-    }
-}
+                when {
+                    isPhoto -> {
+                        ThumbnailPreview(
+                            uri = item.uri,
+                            sizePx = 720,
+                            modifier = Modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(14.dp))
+                        )
+                    }
 
-private suspend fun findAllDuplicates(context: Context, items: List<PhoneItem>): List<DuplicateGroup> =
-    withContext(Dispatchers.IO) {
-        val result = mutableListOf<DuplicateGroup>()
-        val exactMatched = HashSet<String>()
-
-        val bySize = items.filter { it.sizeBytes > 0 }.groupBy { it.sizeBytes }.values.filter { it.size >= 2 }
-        val byHash = mutableMapOf<String, MutableList<PhoneItem>>()
-        for (grp in bySize) {
-            for (item in grp) {
-                try {
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    context.contentResolver.openInputStream(item.uri)?.use { stream ->
-                        val buf = ByteArray(65536)
-                        var read: Int
-                        while (stream.read(buf).also { read = it } != -1) {
-                            digest.update(buf, 0, read)
+                    isVideo -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.Black)
+                        ) {
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize(),
+                                factory = { ctx ->
+                                    VideoView(ctx).apply {
+                                        val controller = MediaController(ctx)
+                                        controller.setAnchorView(this)
+                                        setMediaController(controller)
+                                        setVideoURI(item.uri)
+                                        setOnPreparedListener { mp ->
+                                            mp.isLooping = true
+                                            start()
+                                        }
+                                    }
+                                }
+                            )
                         }
                     }
-                    val hex = digest.digest().joinToString("") { "%02x".format(it) }
-                    byHash.getOrPut(hex) { mutableListOf() }.add(item)
-                } catch (_: Exception) {
+
+                    isAudio -> {
+                        var isPlaying by remember(item.uri) { mutableStateOf(false) }
+                        var durationMs by remember(item.uri) { mutableStateOf(1) }
+                        var positionMs by remember(item.uri) { mutableStateOf(0) }
+                        var audioError by remember(item.uri) { mutableStateOf<String?>(null) }
+
+                        val player = remember(item.uri) {
+                            try {
+                                MediaPlayer().apply {
+                                    setDataSource(context, item.uri)
+                                    prepare()
+                                    durationMs = duration.coerceAtLeast(1)
+                                    start()
+                                    isPlaying = true
+                                    setOnCompletionListener { isPlaying = false }
+                                }
+                            } catch (e: Exception) {
+                                audioError = "Preview blocked by codec — tap Open File below"
+                                null
+                            }
+                        }
+
+                        DisposableEffect(item.uri) {
+                            onDispose {
+                                try {
+                                    player?.stop()
+                                    player?.release()
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+
+                        LaunchedEffect(isPlaying, player) {
+                            while (isPlaying && player != null) {
+                                try {
+                                    positionMs = player.currentPosition
+                                    if (!player.isPlaying) isPlaying = false
+                                } catch (_: Exception) {
+                                    break
+                                }
+                                delay(250)
+                            }
+                        }
+
+                        Surface(color = SoftBlue, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(42.dp))
+                                Spacer(Modifier.height(6.dp))
+                                if (audioError != null) {
+                                    Text(audioError!!, fontSize = 12.sp, color = DangerRed)
+                                } else {
+                                    Slider(
+                                        value = positionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
+                                        onValueChange = { pos ->
+                                            positionMs = pos.toInt()
+                                            try { player?.seekTo(positionMs) } catch (_: Exception) {}
+                                        },
+                                        valueRange = 0f..durationMs.toFloat()
+                                    )
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${positionMs / 1000}s", fontSize = 11.sp, color = DeepBlue)
+                                        Text("${durationMs / 1000}s", fontSize = 11.sp, color = DeepBlue)
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            if (player != null) {
+                                                if (player.isPlaying) {
+                                                    player.pause()
+                                                    isPlaying = false
+                                                } else {
+                                                    player.start()
+                                                    isPlaying = true
+                                                }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isPlaying) "Pause Audio" else "Play Audio")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    isPdf -> {
+                        var pageIndex by remember(item.uri) { mutableStateOf(0) }
+                        var pageCount by remember(item.uri) { mutableStateOf(0) }
+                        var pdfBitmap by remember(item.uri, pageIndex) { mutableStateOf<Bitmap?>(null) }
+
+                        LaunchedEffect(item.uri, pageIndex) {
+                            withContext(Dispatchers.IO) {
+                                try {
+                                    context.contentResolver.openFileDescriptor(item.uri, "r")?.use { pfd ->
+                                        PdfRenderer(pfd).use { renderer ->
+                                            pageCount = renderer.pageCount
+                                            if (pageCount > 0) {
+                                                val safeIdx = pageIndex.coerceIn(0, pageCount - 1)
+                                                renderer.openPage(safeIdx).use { page ->
+                                                    val bmp = Bitmap.createBitmap(
+                                                        page.width.coerceAtLeast(1) * 2,
+                                                        page.height.coerceAtLeast(1) * 2,
+                                                        Bitmap.Config.ARGB_8888
+                                                    )
+                                                    bmp.eraseColor(android.graphics.Color.WHITE)
+                                                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                                    pdfBitmap = bmp
+                                                }
+                                            }
+                                        }
+                                    }
+                                } catch (_: Exception) {
+                                    pdfBitmap = null
+                                }
+                            }
+                        }
+
+                        if (pdfBitmap != null) {
+                            Image(
+                                bitmap = pdfBitmap!!.asImageBitmap(),
+                                contentDescription = "PDF Page",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(320.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, BorderBlue, RoundedCornerShape(12.dp))
+                            )
+                            if (pageCount > 1) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(onClick = { if (pageIndex > 0) pageIndex-- }, enabled = pageIndex > 0) {
+                                        Text("Prev")
+                                    }
+                                    Text("Page ${pageIndex + 1} / $pageCount", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = DeepBlue)
+                                    OutlinedButton(onClick = { if (pageIndex < pageCount - 1) pageIndex++ }, enabled = pageIndex < pageCount - 1) {
+                                        Text("Next")
+                                    }
+                                }
+                            }
+                        } else {
+                            Surface(color = SoftBlue, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text("Tap Open File below to view this PDF document.", Modifier.padding(14.dp), fontSize = 12.sp, color = DeepBlue)
+                            }
+                        }
+                    }
+
+                    isText -> {
+                        val content by produceState(initialValue = "Loading document...", key1 = item.uri) {
+                            value = withContext(Dispatchers.IO) {
+                                try {
+                                    context.contentResolver.openInputStream(item.uri)?.use { stream ->
+                                        val buf = ByteArray(16384)
+                                        val read = stream.read(buf)
+                                        if (read > 0) String(buf, 0, read, Charsets.UTF_8) else "(Empty document)"
+                                    } ?: "Unable to read document"
+                                } catch (_: Exception) {
+                                    "Preview unavailable — tap Open File below"
+                                }
+                            }
+                        }
+                        Surface(
+                            color = Color(0xFFF8FAFC),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp).border(1.dp, BorderBlue, RoundedCornerShape(12.dp))
+                        ) {
+                            Text(
+                                content,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFF0F172A),
+                                modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState())
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Surface(color = SoftBlue, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Description, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(34.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text("Tap Open File below to open with your phone's document or APK viewer.", fontSize = 12.sp, color = DeepBlue)
+                            }
+                        }
+                    }
+                }
+
+                Surface(color = SoftBlue, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text("Category: ${item.category}${if (item.socialSource.isNotEmpty()) " (${item.socialSource})" else ""}", fontSize = 12.sp, color = DeepBlue, fontWeight = FontWeight.SemiBold)
+                        Text("Size: ${formatBytes(item.sizeBytes)}", fontSize = 12.sp, color = Color(0xFF1E293B))
+                        if (item.relPath.isNotBlank()) {
+                            Text("Folder: ${item.relPath}", fontSize = 11.sp, color = Color(0xFF475569))
+                        }
+                    }
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { openExternally() }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp)) {
+                        Text("Open File", color = DeepBlue, fontWeight = FontWeight.Bold)
+                    }
+                    Button(onClick = onDismiss, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = BrandBlue), shape = RoundedCornerShape(10.dp)) {
+                        Text("Close")
+                    }
                 }
             }
         }
-        var idx = 1
-        for (grp in byHash.values) {
-            if (grp.size >= 2) {
-                val ordered = grp.sortedWith(compareByDescending<PhoneItem> { it.sizeBytes }.thenByDescending { it.modifiedSec })
-                result.add(DuplicateGroup("exact-$idx", "Exact Match 100%", ordered))
-                idx++
-                ordered.drop(1).forEach { exactMatched.add(it.uri.toString()) }
-            }
-        }
-
-        val photoPool = items.filter { it.category == "Photos" && it.uri.toString() !in exactMatched }.take(250)
-        val dhashed = photoPool.mapNotNull { p -> computeDHash64(context, p.uri)?.let { p to it } }
-        val visited = HashSet<Int>()
-        var simIdx = 1
-        for (i in dhashed.indices) {
-            if (i in visited) continue
-            val (p1, h1) = dhashed[i]
-            val cluster = mutableListOf(p1)
-            for (j in i + 1 until dhashed.size) {
-                if (j in visited) continue
-                val (p2, h2) = dhashed[j]
-                val dist = java.lang.Long.bitCount(h1 xor h2)
-                if (dist <= 5) {
-                    visited.add(j)
-                    cluster.add(p2)
-                }
-            }
-            if (cluster.size >= 2) {
-                visited.add(i)
-                val ordered = cluster.sortedWith(compareByDescending<PhoneItem> { it.sizeBytes }.thenByDescending { it.modifiedSec })
-                result.add(DuplicateGroup("sim-$simIdx", "Similar Photo", ordered))
-                simIdx++
-            }
-        }
-
-        result.sortedByDescending { it.reclaimableBytes }
     }
+}

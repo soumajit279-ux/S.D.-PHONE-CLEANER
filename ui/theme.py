@@ -172,6 +172,11 @@ QTableWidget::item {
     padding: 6px;
 }
 
+QTableWidget::item:selected {
+    background-color: #DBEAFE;
+    color: #0B57D0;
+}
+
 QTableCornerButton::section {
     background-color: #F8FAFC;
     border: none;

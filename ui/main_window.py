@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Callable
+import psutil
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtCore import Qt, QThread, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -20,10 +21,12 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -31,10 +34,21 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+try:
+    from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
+    from PyQt6.QtMultimediaWidgets import QVideoWidget
+    _HAS_MULTIMEDIA = True
+except Exception:
+    QAudioOutput = None
+    QMediaPlayer = None
+    QVideoWidget = None
+    _HAS_MULTIMEDIA = False
+
 from core.classifier import format_bytes, format_timestamp
 from core.cleaner_engine import CleanerEngine
 from core.demo_generator import create_demo_phone_storage
 from core.models import DeleteResult, DeviceTarget, FileCategory, FileItem, ScanResult
+from core.updater import APP_VERSION, WinUpdateInfo, check_windows_update, download_and_apply_update
 from core.web_portal import PortalServerThread, create_windows_zip_bytes, make_qr_png_bytes
 from ui.widgets import (
     CATEGORY_COLORS,
@@ -104,10 +118,22 @@ class DeleteWorker(QThread):
             self.failed_delete.emit(str(exc))
 
 
+class UpdateCheckWorker(QThread):
+    found_update = pyqtSignal(object)
+    up_to_date = pyqtSignal()
+
+    def run(self) -> None:
+        info = check_windows_update(APP_VERSION)
+        if info is not None:
+            self.found_update.emit(info)
+        else:
+            self.up_to_date.emit()
+
+
 class MainWindow(QMainWindow):
     """Main window for S.D.PHONE CLEANER."""
 
-    def __init__(self, engine: CleanerEngine | None = None, icon_path: str | None = None) -> None:
+    def __init__(self, engine: CleanerEngine | None = None, icon_path: str | None = None, auto_check_updates: bool = True) -> None:
         super().__init__()
         self.engine = engine or CleanerEngine()
         self.portal = PortalServerThread()
@@ -115,13 +141,16 @@ class MainWindow(QMainWindow):
         self.current_scan: ScanResult | None = None
         self.scan_worker: ScanWorker | None = None
         self.delete_worker: DeleteWorker | None = None
+        self.update_worker: UpdateCheckWorker | None = None
+        self.pending_update: WinUpdateInfo | None = None
 
         self.active_category_filter: FileCategory | None = None
+        self.active_social_filter: str | None = None
         self.filtered_table_items: list[FileItem] = []
         self.dup_photo_cards: list[DuplicateGroupCard] = []
         self.dup_file_cards: list[DuplicateGroupCard] = []
 
-        self.setWindowTitle("S.D.PHONE CLEANER — Phone & Windows 11 Storage Cleaner")
+        self.setWindowTitle(f"S.D.PHONE CLEANER v{APP_VERSION} — Phone & Windows 11 Storage Cleaner")
         self.resize(1240, 780)
         self.setMinimumSize(980, 650)
         if icon_path and os.path.exists(icon_path):
@@ -129,6 +158,8 @@ class MainWindow(QMainWindow):
 
         self._build_ui(icon_path)
         self.refresh_devices()
+        if auto_check_updates:
+            self.check_for_updates(silent=True)
 
     def _build_ui(self, icon_path: str | None) -> None:
         central = QWidget()
@@ -156,7 +187,7 @@ class MainWindow(QMainWindow):
         brand_text.setSpacing(1)
         lbl_brand = QLabel("S.D.PHONE CLEANER")
         lbl_brand.setObjectName("BrandTitle")
-        lbl_sub = QLabel("Windows 11 • Android Safe")
+        lbl_sub = QLabel(f"Windows 11 • Android • v{APP_VERSION}")
         lbl_sub.setObjectName("BrandSub")
         brand_text.addWidget(lbl_brand)
         brand_text.addWidget(lbl_sub)
@@ -168,10 +199,10 @@ class MainWindow(QMainWindow):
         self.nav_buttons: list[QPushButton] = []
         nav_specs = [
             ("🏠  Dashboard", 0),
-            ("📁  All Storage Data", 1),
+            ("📁  Social && Storage Data", 1),
             ("🖼️  Duplicate Photos", 2),
             ("📑  Duplicate Files", 3),
-            ("🛡️  Safety && Android Link", 4),
+            ("🛡️  Boost, Risk && Updates", 4),
         ]
         for label, page_idx in nav_specs:
             btn = QPushButton(label)
@@ -187,10 +218,10 @@ class MainWindow(QMainWindow):
         trust_box.setObjectName("BlueBanner")
         tb_lay = QVBoxLayout(trust_box)
         tb_lay.setContentsMargins(12, 10, 12, 10)
-        tb_title = QLabel("🛡️ Security Verified")
+        tb_title = QLabel("🛡️ Permission-Gated")
         tb_title.setStyleSheet("color: #0B57D0; font-weight: 800; font-size: 12px;")
         tb_desc = QLabel(
-            "Uses native Windows MTP & browser PWA—no shady APK, never blocked by Play Protect. Always asks permission before deleting."
+            "Connects via native Windows MTP or local folders and always asks permission before deleting."
         )
         tb_desc.setWordWrap(True)
         tb_desc.setStyleSheet("color: #1E3A8A; font-size: 11px;")
@@ -259,7 +290,7 @@ class MainWindow(QMainWindow):
         top_lay.addLayout(controls_row)
 
         status_row = QHBoxLayout()
-        self.lbl_status = QLabel("Ready — Connect your phone via USB File Transfer (MTP) or choose a folder, then click Scan Storage.")
+        self.lbl_status = QLabel("Ready — Select a device or folder and click Scan Storage.")
         self.lbl_status.setObjectName("MutedText")
         self.progress_bar = QProgressBar()
         self.progress_bar.setMaximumWidth(260)
@@ -267,6 +298,21 @@ class MainWindow(QMainWindow):
         status_row.addWidget(self.lbl_status, 1)
         status_row.addWidget(self.progress_bar)
         top_lay.addLayout(status_row)
+
+        # Auto-Update Notification Banner (hidden unless a newer GitHub version is found)
+        self.update_banner = QFrame()
+        self.update_banner.setObjectName("BlueBanner")
+        self.update_banner.setVisible(False)
+        ub_lay = QHBoxLayout(self.update_banner)
+        ub_lay.setContentsMargins(12, 8, 12, 8)
+        self.lbl_update_msg = QLabel("")
+        self.lbl_update_msg.setStyleSheet("color: #0B57D0; font-weight: 700; font-size: 12px;")
+        self.btn_apply_update = QPushButton("⬇ Update Now")
+        self.btn_apply_update.setObjectName("PrimaryBtn")
+        self.btn_apply_update.clicked.connect(self.apply_pending_update)
+        ub_lay.addWidget(self.lbl_update_msg, 1)
+        ub_lay.addWidget(self.btn_apply_update)
+        top_lay.addWidget(self.update_banner)
 
         right_col.addWidget(top_bar)
 
@@ -422,6 +468,28 @@ class MainWindow(QMainWindow):
         chips_row.addWidget(self.btn_delete_table)
         lay.addLayout(chips_row)
 
+        # Social Media Platform Filter Chips
+        social_row = QHBoxLayout()
+        lbl_soc = QLabel("Social Media:")
+        lbl_soc.setStyleSheet("font-weight: 700; color: #0B57D0; font-size: 12px;")
+        social_row.addWidget(lbl_soc)
+        self.social_chips: dict[str | None, QPushButton] = {}
+        for s_text, s_key in [
+            ("All Sources", None),
+            ("💬 WhatsApp", "WhatsApp"),
+            ("💙 Messenger", "Messenger"),
+            ("📸 Instagram", "Instagram"),
+            ("🌐 Facebook", "Facebook"),
+        ]:
+            sbtn = QPushButton(s_text)
+            sbtn.setObjectName("FilterChip")
+            sbtn.setProperty("active", s_key is None)
+            sbtn.clicked.connect(lambda _, sk=s_key: self._set_social_filter(sk))
+            social_row.addWidget(sbtn)
+            self.social_chips[s_key] = sbtn
+        social_row.addStretch()
+        lay.addLayout(social_row)
+
         # Split Table + Preview Pane
         split = QHBoxLayout()
         split.setSpacing(14)
@@ -444,26 +512,86 @@ class MainWindow(QMainWindow):
 
         preview_card = QFrame()
         preview_card.setObjectName("Card")
-        preview_card.setFixedWidth(280)
+        preview_card.setFixedWidth(300)
         p_lay = QVBoxLayout(preview_card)
         p_lay.setContentsMargins(14, 14, 14, 14)
-        p_lay.setSpacing(10)
-        p_title = QLabel("File Preview")
+        p_lay.setSpacing(8)
+        p_title = QLabel("File Preview & Player")
         p_title.setStyleSheet("font-weight: 700; font-size: 14px; color: #0B57D0;")
         p_lay.addWidget(p_title)
 
-        self.lbl_preview_img = QLabel("Select any file or photo\nto inspect details")
-        self.lbl_preview_img.setFixedHeight(210)
+        self.preview_stack = QStackedWidget()
+        self.preview_stack.setFixedHeight(210)
+
+        self.lbl_preview_img = QLabel("Select any file, photo, video,\naudio, or document to inspect")
         self.lbl_preview_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_preview_img.setStyleSheet(
             "background: #F8FAFC; border: 1px dashed #CBD5E1; border-radius: 10px; color: #64748B;"
         )
-        p_lay.addWidget(self.lbl_preview_img)
+        self.preview_stack.addWidget(self.lbl_preview_img)  # index 0: Photo / Icon
+
+        self.txt_preview_doc = QPlainTextEdit()
+        self.txt_preview_doc.setReadOnly(True)
+        self.txt_preview_doc.setStyleSheet(
+            "background: #F8FAFC; border: 1px solid #BFDBFE; border-radius: 10px; font-family: Consolas; font-size: 11px; color: #0F172A;"
+        )
+        self.preview_stack.addWidget(self.txt_preview_doc)  # index 1: Text / Document reader
+
+        # index 2: Embedded Video / Audio Player
+        media_panel = QWidget()
+        m_lay = QVBoxLayout(media_panel)
+        m_lay.setContentsMargins(0, 0, 0, 0)
+        m_lay.setSpacing(6)
+        self.media_player = None
+        self.audio_output = None
+        self.video_widget = None
+        if _HAS_MULTIMEDIA and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            try:
+                self.video_widget = QVideoWidget()
+                self.video_widget.setStyleSheet("background: #0F172A; border-radius: 8px;")
+                m_lay.addWidget(self.video_widget, 1)
+                self.audio_output = QAudioOutput()
+                self.audio_output.setVolume(0.85)
+                self.media_player = QMediaPlayer()
+                self.media_player.setAudioOutput(self.audio_output)
+                self.media_player.setVideoOutput(self.video_widget)
+                self.media_player.positionChanged.connect(self._on_media_pos)
+                self.media_player.durationChanged.connect(self._on_media_dur)
+            except Exception:
+                self.media_player = None
+        if self.video_widget is None:
+            self.lbl_media_fallback = QLabel("Media Player Ready")
+            self.lbl_media_fallback.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.lbl_media_fallback.setStyleSheet("background: #0F172A; color: white; border-radius: 8px;")
+            m_lay.addWidget(self.lbl_media_fallback, 1)
+        self.media_slider = QSlider(Qt.Orientation.Horizontal)
+        self.media_slider.sliderMoved.connect(self._seek_media)
+        m_lay.addWidget(self.media_slider)
+        m_btns = QHBoxLayout()
+        self.btn_media_play = QPushButton("▶ Play / Pause")
+        self.btn_media_play.setObjectName("PrimaryBtn")
+        self.btn_media_play.clicked.connect(self._toggle_media_play)
+        self.btn_media_stop = QPushButton("■ Stop")
+        self.btn_media_stop.setObjectName("SecondaryBtn")
+        self.btn_media_stop.clicked.connect(self._stop_media)
+        m_btns.addWidget(self.btn_media_play)
+        m_btns.addWidget(self.btn_media_stop)
+        m_lay.addLayout(m_btns)
+        self.preview_stack.addWidget(media_panel)  # index 2: Video/Audio
+
+        p_lay.addWidget(self.preview_stack)
 
         self.lbl_preview_meta = QLabel("")
         self.lbl_preview_meta.setWordWrap(True)
         self.lbl_preview_meta.setStyleSheet("font-size: 12px; color: #334155;")
         p_lay.addWidget(self.lbl_preview_meta)
+
+        self.btn_open_external = QPushButton("Open / Launch File")
+        self.btn_open_external.setObjectName("SecondaryBtn")
+        self.btn_open_external.setEnabled(False)
+        self.btn_open_external.clicked.connect(self._open_selected_externally)
+        self.current_preview_item: FileItem | None = None
+        p_lay.addWidget(self.btn_open_external)
         p_lay.addStretch()
 
         split.addWidget(preview_card, 1)
@@ -558,24 +686,47 @@ class MainWindow(QMainWindow):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(20, 18, 20, 18)
-        lay.setSpacing(14)
+        lay.setSpacing(12)
 
-        t = QLabel("Phone Security Safety, Permission Log & Android Link")
+        t = QLabel("System Boost, Virus/Risk Scan & Auto-Updates")
         t.setObjectName("SectionTitle")
         lay.addWidget(t)
+
+        # Live PC Telemetry Card (RAM, Battery, Network)
+        sys_card = QFrame()
+        sys_card.setObjectName("Card")
+        sys_lay = QHBoxLayout(sys_card)
+        sys_lay.setContentsMargins(16, 14, 16, 14)
+        sys_lay.setSpacing(14)
+
+        self.lbl_sys_metrics = QLabel()
+        self.lbl_sys_metrics.setStyleSheet("color: #1E293B; font-size: 13px; font-weight: 600;")
+        self._refresh_pc_metrics()
+        sys_lay.addWidget(self.lbl_sys_metrics, 1)
+
+        btn_risk = QPushButton("🛡️ Scan Risky APKs/EXEs")
+        btn_risk.setObjectName("SecondaryBtn")
+        btn_risk.clicked.connect(self.run_risk_file_scan)
+
+        btn_upd = QPushButton("🔄 Check Updates")
+        btn_upd.setObjectName("PrimaryBtn")
+        btn_upd.clicked.connect(lambda: self.check_for_updates(silent=False))
+
+        sys_lay.addWidget(btn_risk)
+        sys_lay.addWidget(btn_upd)
+        lay.addWidget(sys_card)
 
         sec_card = QFrame()
         sec_card.setObjectName("Card")
         sc_lay = QVBoxLayout(sec_card)
         sc_lay.setContentsMargins(16, 14, 16, 14)
         sc_lay.setSpacing(8)
-        sc_h = QLabel("Why Phone Security Systems (Play Protect / Realme / MIUI) Do NOT Block S.D.PHONE CLEANER")
+        sc_h = QLabel("Phone Connection, Android Portal & Updates")
         sc_h.setStyleSheet("font-weight: 700; font-size: 14px; color: #0B57D0;")
         sc_p = QLabel(
-            "• Zero Sideloaded Risky APKs: On Windows 11, S.D.PHONE CLEANER connects directly via official Windows Portable Device (MTP) or Android USB Debugging—nothing suspicious is pushed to your phone.\n"
-            "• Android Browser / PWA Mode: Click 'Open Android & Download Server' below to get a local link & QR code you can open in Chrome on your phone with zero Play Protect block.\n"
-            "• Official Android Studio Source Included: Folder 'android_app/' uses Google's official MediaStore & Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE) with explicit MediaStore.createDeleteRequest consent.\n"
-            "• Mandatory Permission Gate: Every single file deletion is blocked in code unless you review the exact file list and check 'I grant explicit permission'."
+            "• Connect your phone via USB File Transfer (MTP) or ADB to scan Photos, Videos, APKs, and WhatsApp/Social media.\n"
+            "• Automatic update notification runs on startup and checks GitHub for new releases.\n"
+            "• Every deletion is blocked until you review the file list and grant explicit permission."
         )
         sc_p.setWordWrap(True)
         sc_p.setStyleSheet("color: #334155; font-size: 13px; line-height: 1.45;")
@@ -596,7 +747,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(sec_card)
 
         log_title = QLabel("Permission & Deletion Audit Log")
-        log_title.setStyleSheet("font-weight: 700; font-size: 14px;")
+        log_title.setStyleSheet("font-weight: 700; font-size: 14px; color: #0F172A;")
         lay.addWidget(log_title)
 
         self.table_audit = QTableWidget(0, 5)
@@ -604,6 +755,71 @@ class MainWindow(QMainWindow):
         self.table_audit.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         lay.addWidget(self.table_audit, 1)
         return page
+
+    def _refresh_pc_metrics(self) -> None:
+        vm = psutil.virtual_memory()
+        net = psutil.net_io_counters()
+        bat = psutil.sensors_battery()
+        bat_txt = f"{bat.percent}% ({'Charging' if bat.power_plugged else 'On Battery'})" if bat else "Desktop AC"
+        self.lbl_sys_metrics.setText(
+            f"RAM: {format_bytes(vm.used)} / {format_bytes(vm.total)} ({vm.percent}% used)   •   "
+            f"Battery: {bat_txt}   •   Network: ↓ {format_bytes(net.bytes_recv)} / ↑ {format_bytes(net.bytes_sent)}"
+        )
+
+    def run_risk_file_scan(self) -> None:
+        self._refresh_pc_metrics()
+        if not self.current_scan:
+            QMessageBox.information(self, "Risk Scan", "Please run 'Scan Storage' first so we can check installers and suspicious files.")
+            return
+        risky_exts = {".apk", ".xapk", ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".scr"}
+        flagged = [f for f in self.current_scan.files if f.extension in risky_exts]
+        if not flagged:
+            QMessageBox.information(self, "Viruses & Risk Scan", "No unverified APKs, installers, or script executables found in the scanned folder.")
+            return
+        preview = "\n".join(f"• [{f.extension}] {f.name} ({format_bytes(f.size_bytes)})" for f in flagged[:15])
+        more = f"\n...and {len(flagged) - 15} more." if len(flagged) > 15 else ""
+        QMessageBox.information(
+            self,
+            f"Viruses & Risk Scan — {len(flagged)} Installer/Script File(s) Found",
+            f"Review these executable/APK files carefully:\n\n{preview}{more}",
+        )
+
+    def check_for_updates(self, silent: bool = True) -> None:
+        if self.update_worker and self.update_worker.isRunning():
+            return
+        self.update_worker = UpdateCheckWorker()
+        self.update_worker.found_update.connect(lambda info: self._on_update_found(info, silent=silent))
+        if not silent:
+            self.update_worker.up_to_date.connect(
+                lambda: QMessageBox.information(self, "Updates", f"You are already on the latest version (v{APP_VERSION}).")
+            )
+        self.update_worker.start()
+
+    def _on_update_found(self, info: WinUpdateInfo, silent: bool) -> None:
+        self.pending_update = info
+        self.lbl_update_msg.setText(f"🔔 Update Available: {info.title} (v{info.latest_version}) — {info.notes[:90]}")
+        self.update_banner.setVisible(True)
+        if not silent:
+            ans = QMessageBox.question(
+                self,
+                "Update Available",
+                f"{info.title} (v{info.latest_version}) is available!\n\n{info.notes}\n\nDownload and apply update now?",
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                self.apply_pending_update()
+
+    def apply_pending_update(self) -> None:
+        if not self.pending_update:
+            return
+        app_root = Path(__file__).resolve().parents[1]
+        self.lbl_status.setText("Downloading & applying update from GitHub...")
+        ok, msg = download_and_apply_update(self.pending_update.zip_url, app_root)
+        if ok:
+            QMessageBox.information(self, "Update Complete", msg)
+            self.update_banner.setVisible(False)
+        else:
+            QMessageBox.warning(self, "Update Failed", msg)
+        self.lbl_status.setText(msg)
 
     # ---------------- NAVIGATION & DEVICE DISCOVERY ----------------
     def switch_page(self, idx: int) -> None:
@@ -735,6 +951,14 @@ class MainWindow(QMainWindow):
             btn.style().polish(btn)
         self._refresh_all_data_table()
 
+    def _set_social_filter(self, social: str | None) -> None:
+        self.active_social_filter = social
+        for s, btn in self.social_chips.items():
+            btn.setProperty("active", s == social)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        self._refresh_all_data_table()
+
     def _refresh_all_data_table(self) -> None:
         self.table_files.setRowCount(0)
         self.filtered_table_items = []
@@ -746,6 +970,8 @@ class MainWindow(QMainWindow):
         items = self.current_scan.files
         if self.active_category_filter is not None:
             items = [i for i in items if i.category == self.active_category_filter]
+        if self.active_social_filter is not None:
+            items = [i for i in items if i.social_source == self.active_social_filter]
         if query:
             items = [i for i in items if query in i.name.lower() or query in i.path.lower()]
 
@@ -789,25 +1015,94 @@ class MainWindow(QMainWindow):
         self.btn_delete_table.setEnabled(cnt > 0)
 
     def _on_table_row_selected(self, row: int, _col: int, _prev_r: int, _prev_c: int) -> None:
+        self._stop_media()
         if row < 0 or row >= len(self.filtered_table_items):
+            self.current_preview_item = None
+            self.btn_open_external.setEnabled(False)
             return
         item = self.filtered_table_items[row]
+        self.current_preview_item = item
+        self.btn_open_external.setEnabled(True)
+        social_tag = f" ({item.social_source})" if item.social_source else ""
         self.lbl_preview_meta.setText(
-            f"Name: {item.name}\nCategory: {item.category.value}\n"
+            f"Name: {item.name}\nCategory: {item.category.value}{social_tag}\n"
             f"Size: {format_bytes(item.size_bytes)}\nModified: {format_timestamp(item.modified_ts)}\n"
             f"Path: {item.path}"
         )
+
         if item.category == FileCategory.PHOTOS:
+            self.preview_stack.setCurrentIndex(0)
             local = self.engine.ensure_preview_file(item)
             if local and os.path.exists(local):
                 pix = QPixmap(local)
                 if not pix.isNull():
                     self.lbl_preview_img.setPixmap(
-                        pix.scaled(240, 200, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                        pix.scaled(260, 200, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                     )
                     return
+
+        if item.category in (FileCategory.VIDEOS, FileCategory.AUDIO):
+            local = self.engine.ensure_preview_file(item)
+            if local and os.path.exists(local):
+                self.preview_stack.setCurrentIndex(2)
+                if self.media_player is not None:
+                    self.media_player.setSource(QUrl.fromLocalFile(local))
+                    self.media_player.play()
+                return
+
+        text_exts = {".txt", ".md", ".json", ".csv", ".log", ".xml", ".html", ".py", ".ini", ".yml", ".yaml"}
+        if item.category == FileCategory.FILES and item.extension.lower() in text_exts:
+            local = self.engine.ensure_preview_file(item)
+            if local and os.path.exists(local):
+                try:
+                    raw = Path(local).read_text(encoding="utf-8", errors="replace")[:16000]
+                    self.txt_preview_doc.setPlainText(raw or "(Empty document)")
+                    self.preview_stack.setCurrentIndex(1)
+                    return
+                except Exception:
+                    pass
+
+        self.preview_stack.setCurrentIndex(0)
         self.lbl_preview_img.setPixmap(QPixmap())
-        self.lbl_preview_img.setText(f"[{item.category.value}]\n{item.extension or 'File'}")
+        self.lbl_preview_img.setText(f"[{item.category.value}]\n{item.extension or 'File'}\nTap Open below to view")
+
+    def _toggle_media_play(self) -> None:
+        if not self.media_player:
+            self._open_selected_externally()
+            return
+        if self.media_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            self.media_player.pause()
+        else:
+            self.media_player.play()
+
+    def _stop_media(self) -> None:
+        if self.media_player:
+            try:
+                self.media_player.stop()
+            except Exception:
+                pass
+        if hasattr(self, "media_slider"):
+            self.media_slider.setValue(0)
+
+    def _on_media_pos(self, pos: int) -> None:
+        self.media_slider.setValue(pos)
+
+    def _on_media_dur(self, dur: int) -> None:
+        self.media_slider.setRange(0, max(1, dur))
+
+    def _seek_media(self, pos: int) -> None:
+        if self.media_player:
+            self.media_player.setPosition(pos)
+
+    def _open_selected_externally(self) -> None:
+        item = self.current_preview_item
+        if not item:
+            return
+        local = self.engine.ensure_preview_file(item)
+        if local and os.path.exists(local):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(local))
+        else:
+            QMessageBox.information(self, "Preview", f"Cannot open {item.name} directly from this device mode.")
 
     # ---------------- DUPLICATE VIEWS ----------------
     def _clear_layout_cards(self, layout: QVBoxLayout) -> None:
@@ -959,5 +1254,9 @@ class MainWindow(QMainWindow):
         )
 
     def closeEvent(self, event) -> None:
+        self._stop_media()
+        if self.update_worker and self.update_worker.isRunning():
+            self.update_worker.quit()
+            self.update_worker.wait(800)
         self.portal.stop()
         super().closeEvent(event)

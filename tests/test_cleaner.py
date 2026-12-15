@@ -12,10 +12,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from fastapi.testclient import TestClient
 from PyQt6.QtWidgets import QApplication
 
-from core.classifier import classify_extension, format_bytes
+from core.classifier import classify_extension, detect_social_source, format_bytes
 from core.cleaner_engine import CleanerEngine
 from core.demo_generator import create_demo_phone_storage
 from core.models import FileCategory
+from core.updater import APP_VERSION, _parse_semver
 from core.web_portal import build_portal_app
 from ui.main_window import MainWindow
 from ui.theme import BLUE_WHITE_QSS
@@ -64,6 +65,14 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertIn(FileCategory.APKS, dup_cats)
         self.assertIn(FileCategory.FILES, dup_cats)
 
+    def test_social_detector_and_semver(self) -> None:
+        self.assertEqual(detect_social_source("/storage/emulated/0/WhatsApp/Media/WhatsApp Images/IMG.jpg"), "WhatsApp")
+        self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
+        self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
+        self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
+        self.assertGreater(_parse_semver("4.0.0"), _parse_semver("3.0.0"))
+        self.assertEqual(APP_VERSION, "4.0.0")
+
     def test_mandatory_permission_gate_blocks_unconfirmed_delete(self) -> None:
         target = self.engine.create_folder_target(self.demo_root, name="Test Phone")
         res = self.engine.scan_target(target, detect_similar_photos=False)
@@ -91,11 +100,12 @@ class TestSDPhoneCleaner(unittest.TestCase):
     def test_main_window_scan_populate(self) -> None:
         target = self.engine.create_folder_target(self.demo_root, name="Test Phone")
         res = self.engine.scan_target(target, detect_similar_photos=True)
-        win = MainWindow(engine=self.engine)
+        win = MainWindow(engine=self.engine, auto_check_updates=False)
         win._on_scan_finished(res)
         self.assertGreater(win.table_files.rowCount(), 0)
         self.assertGreater(len(win.dup_photo_cards), 0)
         self.assertGreater(len(win.dup_file_cards), 0)
+        self.assertTrue(hasattr(win, "btn_open_external"))
         win.close()
 
     def test_web_portal_routes(self) -> None:

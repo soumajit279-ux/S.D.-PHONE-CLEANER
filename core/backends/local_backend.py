@@ -8,7 +8,7 @@ import psutil
 from send2trash import send2trash
 
 from core.backends.base import CancelCheck, ProgressCallback, StorageBackend
-from core.classifier import classify_extension
+from core.classifier import classify_extension, detect_social_source
 from core.models import BackendType, DeleteResult, DeviceTarget, FileItem
 
 
@@ -170,6 +170,7 @@ class LocalStorageBackend(StorageBackend):
                                     extension=ext,
                                     backend_type=BackendType.LOCAL,
                                     preview_path=entry.path,
+                                    social_source=detect_social_source(entry.path),
                                 )
                                 files.append(item)
                                 scanned_count += 1

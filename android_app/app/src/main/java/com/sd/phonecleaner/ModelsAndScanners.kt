@@ -1,0 +1,857 @@
+package com.sd.phonecleaner
+
+import android.app.ActivityManager
+import android.app.AppOpsManager
+import android.app.usage.NetworkStatsManager
+import android.app.usage.StorageStatsManager
+import android.content.ContentUris
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.TrafficStats
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.Process
+import android.os.StatFs
+import android.os.storage.StorageManager
+import android.provider.MediaStore
+import android.provider.Settings
+import android.util.Size
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.Calendar
+
+data class PhoneItem(
+    val uri: Uri,
+    val name: String,
+    val category: String,
+    val sizeBytes: Long,
+    val modifiedSec: Long = 0L,
+    val relPath: String = "",
+    val socialSource: String = "" // "WhatsApp", "Messenger", "Instagram", "Facebook", or ""
+)
+
+data class DuplicateGroup(
+    val id: String,
+    val matchLabel: String,
+    val items: List<PhoneItem>
+) {
+    val reclaimableBytes: Long
+        get() = if (items.size <= 1) 0L else items.drop(1).sumOf { it.sizeBytes }
+}
+
+data class DeviceSpaceInfo(
+    val totalBytes: Long,
+    val freeBytes: Long,
+    val usedBytes: Long
+)
+
+data class RamInfo(
+    val totalBytes: Long,
+    val availBytes: Long,
+    val usedBytes: Long
+)
+
+data class BatteryDetails(
+    val levelPct: Int,
+    val healthLabel: String,
+    val tempC: Float,
+    val voltageMv: Int,
+    val statusLabel: String,
+    val pluggedLabel: String,
+    val technology: String,
+    val designCapacityMah: Int = 0,
+    val effectiveCapacityMah: Int = 0,
+    val currentChargeMah: Int = 0,
+    val healthPct: Int = 100,
+    val cycleCount: Int = -1,
+    val currentNowMa: Int = 0
+)
+
+data class InstalledAppInfo(
+    val packageName: String,
+    val appName: String,
+    val isSystem: Boolean,
+    val isEnabled: Boolean,
+    val installerSource: String, // "Play Store", "Sideloaded / Unknown", "System"
+    val approxSizeBytes: Long,
+    val riskScore: Int, // 0 = Safe, 1 = Review, 2 = High Risk
+    val riskReasons: List<String>,
+    val sensitivePermissions: List<String>
+)
+
+data class NetworkUsageSummary(
+    val hasUsagePermission: Boolean,
+    val wifiBytesMonth: Long,
+    val mobileBytesMonth: Long,
+    val sessionTotalBytes: Long,
+    val dailySamplePoints: List<Float>
+)
+
+data class UpdateInfo(
+    val latestBuild: Int,
+    val title: String,
+    val downloadUrl: String
+)
+
+enum class ToolId(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val group: String
+) {
+    DATA_USAGE("data_usage", "Data usage", "Mobile & Wi-Fi monitor", "Core"),
+    BATTERY("battery", "Battery", "Health & temperature", "Core"),
+    DEEP_CLEANUP("deep_cleanup", "Deep cleanup", "Duplicates & large files", "Core"),
+    THEFT_PROTECTION("theft_protection", "Theft protection", "Anti-theft & lock", "Security"),
+    SD_ENGINE("sd_engine", "SD Engine", "RAM, storage & speed", "Core"),
+    PAYMENT_PROTECTION("payment_protection", "Payment protection", "UPI & Pay app shield", "Security"),
+    APP_LOCK("app_lock", "App Lock", "PIN vault & privacy lock", "Privacy"),
+    PRIVATE_SAFE("private_safe", "Private Safe", "Protected files & vault", "Privacy"),
+    APP_PERMISSIONS("app_permissions", "App permissions", "Camera, Mic & SMS audit", "Privacy"),
+    EMERGENCY_SOS("emergency_sos", "Emergency SOS", "Quick SOS & safety", "Security"),
+    MEDICAL_INFO("medical_info", "Medical info", "Emergency health card", "Security"),
+    INSTALL_SOURCES("install_sources", "Installation sources", "Unknown & store apps", "Security"),
+    RECOVER_SYSTEM("recover_system", "Recover system apps", "Disabled & system apps", "Apps"),
+    APP_CLONER("app_cloner", "App cloner", "Dual apps settings", "Utilities"),
+    MULTIPLE_USERS("multiple_users", "Multiple users", "Device user profiles", "Utilities"),
+    KID_SPACE("kid_space", "Kid Space", "Parental & kid mode", "Utilities"),
+    ALL_APPS("all_apps", "All apps", "Manage installed apps", "Apps")
+}
+
+val DEFAULT_PINNED_TOOLS = listOf(
+    ToolId.DATA_USAGE,
+    ToolId.BATTERY,
+    ToolId.DEEP_CLEANUP,
+    ToolId.THEFT_PROTECTION,
+    ToolId.SD_ENGINE,
+    ToolId.PAYMENT_PROTECTION
+)
+
+private const val PREFS_NAME = "sd_cleaner_prefs"
+private const val KEY_PINNED_TOOLS = "pinned_tools"
+private const val KEY_PROTECTED_UPI = "protected_upi"
+private const val KEY_APP_PIN = "vault_pin"
+private const val KEY_MED_NAME = "med_name"
+private const val KEY_MED_BLOOD = "med_blood"
+private const val KEY_MED_CONTACT = "med_contact"
+private const val KEY_MED_NOTES = "med_notes"
+
+private const val GITHUB_LATEST_RELEASE_API =
+    "https://api.github.com/repos/soumajit279-ux/S.D.-PHONE-CLEANER/releases/latest"
+
+fun loadPinnedTools(context: Context): List<ToolId> {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val raw = prefs.getString(KEY_PINNED_TOOLS, null)
+    if (raw.isNullOrBlank()) return DEFAULT_PINNED_TOOLS
+    val mapped = raw.split(",").mapNotNull { k -> ToolId.entries.firstOrNull { it.key == k } }
+    return if (mapped.isEmpty()) DEFAULT_PINNED_TOOLS else mapped
+}
+
+fun savePinnedTools(context: Context, tools: List<ToolId>) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_PINNED_TOOLS, tools.joinToString(",") { it.key })
+        .apply()
+}
+
+fun loadProtectedUpiApps(context: Context): Set<String> {
+    val defaults = setOf(
+        "in.amazon.mShop.android.shopping",
+        "com.google.android.apps.nbu.paisa.user",
+        "com.phonepe.app",
+        "net.one97.paytm",
+        "com.bharatpe.app",
+        "in.org.npci.upiapp"
+    )
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.getStringSet(KEY_PROTECTED_UPI, defaults) ?: defaults
+}
+
+fun saveProtectedUpiApps(context: Context, pkgs: Set<String>) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putStringSet(KEY_PROTECTED_UPI, pkgs)
+        .apply()
+}
+
+fun loadVaultPin(context: Context): String {
+    return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_APP_PIN, "") ?: ""
+}
+
+fun saveVaultPin(context: Context, pin: String) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_APP_PIN, pin).apply()
+}
+
+data class MedicalCardData(
+    val name: String,
+    val bloodGroup: String,
+    val emergencyContact: String,
+    val notes: String
+)
+
+fun loadMedicalCard(context: Context): MedicalCardData {
+    val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return MedicalCardData(
+        name = p.getString(KEY_MED_NAME, "") ?: "",
+        bloodGroup = p.getString(KEY_MED_BLOOD, "") ?: "",
+        emergencyContact = p.getString(KEY_MED_CONTACT, "") ?: "",
+        notes = p.getString(KEY_MED_NOTES, "") ?: ""
+    )
+}
+
+fun saveMedicalCard(context: Context, data: MedicalCardData) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        .putString(KEY_MED_NAME, data.name)
+        .putString(KEY_MED_BLOOD, data.bloodGroup)
+        .putString(KEY_MED_CONTACT, data.emergencyContact)
+        .putString(KEY_MED_NOTES, data.notes)
+        .apply()
+}
+
+fun hasUsageStatsPermission(context: Context): Boolean {
+    return try {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+        }
+        mode == AppOpsManager.MODE_ALLOWED
+    } catch (_: Exception) {
+        false
+    }
+}
+
+fun openSystemSettings(context: Context, vararg actions: String) {
+    for (act in actions) {
+        try {
+            val intent = Intent(act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            return
+        } catch (_: Exception) {
+        }
+    }
+    try {
+        context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
+    }
+}
+
+fun openAppDetailsSettings(context: Context, pkg: String) {
+    try {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", pkg, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+    }
+}
+
+fun launchPackageSafely(context: Context, pkg: String): Boolean {
+    return try {
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+fun requestUninstallApp(context: Context, pkg: String) {
+    try {
+        val intent = Intent(Intent.ACTION_DELETE).apply {
+            data = Uri.parse("package:$pkg")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        openAppDetailsSettings(context, pkg)
+    }
+}
+
+fun readDeviceSpace(context: Context): DeviceSpaceInfo {
+    try {
+        val ssm = context.getSystemService(StorageStatsManager::class.java)
+        if (ssm != null) {
+            val total = ssm.getTotalBytes(StorageManager.UUID_DEFAULT)
+            val free = ssm.getFreeBytes(StorageManager.UUID_DEFAULT)
+            if (total > 0L) {
+                return DeviceSpaceInfo(totalBytes = total, freeBytes = free, usedBytes = (total - free).coerceAtLeast(0L))
+            }
+        }
+    } catch (_: Exception) {
+    }
+    return try {
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val total = stat.totalBytes
+        val free = stat.availableBytes
+        DeviceSpaceInfo(totalBytes = total, freeBytes = free, usedBytes = (total - free).coerceAtLeast(0L))
+    } catch (_: Exception) {
+        DeviceSpaceInfo(0L, 0L, 0L)
+    }
+}
+
+fun readRamInfo(context: Context): RamInfo {
+    return try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        RamInfo(
+            totalBytes = mi.totalMem,
+            availBytes = mi.availMem,
+            usedBytes = (mi.totalMem - mi.availMem).coerceAtLeast(0L)
+        )
+    } catch (_: Exception) {
+        RamInfo(0L, 0L, 0L)
+    }
+}
+
+private fun readSysfsInt(vararg paths: String): Int? {
+    for (p in paths) {
+        try {
+            val txt = File(p).readText().trim()
+            val v = txt.toLongOrNull() ?: continue
+            if (v > 0L) return if (v > 50_000L) (v / 1000L).toInt() else v.toInt()
+        } catch (_: Exception) {
+        }
+    }
+    return null
+}
+
+private fun readDesignCapacityMah(context: Context): Int {
+    val sysDesign = readSysfsInt(
+        "/sys/class/power_supply/battery/charge_full_design",
+        "/sys/class/power_supply/bms/charge_full_design"
+    )
+    if (sysDesign != null && sysDesign in 1000..15000) return sysDesign
+    return try {
+        val cls = Class.forName("com.android.internal.os.PowerProfile")
+        val instance = cls.getConstructor(Context::class.java).newInstance(context)
+        val cap = (cls.getMethod("getBatteryCapacity").invoke(instance) as? Double) ?: 0.0
+        cap.toInt().coerceAtLeast(0)
+    } catch (_: Exception) {
+        0
+    }
+}
+
+fun readBatteryDetails(context: Context): BatteryDetails {
+    val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+    val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+    val pct = if (level >= 0 && scale > 0) (level * 100) / scale else 0
+    val healthCode = intent?.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN) ?: 0
+    val healthStr = when (healthCode) {
+        BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+        BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheating"
+        BatteryManager.BATTERY_HEALTH_DEAD -> "Weak / Replace"
+        BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over Voltage"
+        BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+        else -> "Normal"
+    }
+    val tempTenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+    val voltage = intent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+    val statusCode = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+    val statusStr = when (statusCode) {
+        BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
+        BatteryManager.BATTERY_STATUS_FULL -> "Full"
+        BatteryManager.BATTERY_STATUS_DISCHARGING -> "Discharging"
+        else -> "Not Charging"
+    }
+    val pluggedCode = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+    val pluggedStr = when (pluggedCode) {
+        BatteryManager.BATTERY_PLUGGED_AC -> "AC Fast/Wall"
+        BatteryManager.BATTERY_PLUGGED_USB -> "USB Cable"
+        BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless"
+        else -> "Battery Power"
+    }
+    val tech = intent?.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY) ?: "Li-ion"
+
+    val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+    val designMah = readDesignCapacityMah(context)
+    var chargeNowMah = 0
+    var currentNowMa = 0
+    if (bm != null) {
+        val rawCharge = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+        if (rawCharge > 0 && rawCharge != Int.MIN_VALUE) {
+            chargeNowMah = if (rawCharge > 50_000) rawCharge / 1000 else rawCharge
+        }
+        val rawCur = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+        if (rawCur != Int.MIN_VALUE) {
+            currentNowMa = if (kotlin.math.abs(rawCur) > 10_000) rawCur / 1000 else rawCur
+        }
+    }
+
+    val sysFull = readSysfsInt(
+        "/sys/class/power_supply/battery/charge_full",
+        "/sys/class/power_supply/bms/charge_full"
+    )
+    val estimatedFull = when {
+        sysFull != null && sysFull in 800..15000 -> sysFull
+        chargeNowMah > 200 && pct >= 5 -> ((chargeNowMah.toLong() * 100L) / pct).toInt().coerceIn(800, 15000)
+        designMah > 0 -> designMah
+        else -> 0
+    }
+    val healthPct = when {
+        designMah > 0 && estimatedFull > 0 -> ((estimatedFull.toFloat() / designMah.toFloat()) * 100f).toInt().coerceIn(30, 100)
+        healthCode == BatteryManager.BATTERY_HEALTH_DEAD -> 55
+        healthCode == BatteryManager.BATTERY_HEALTH_GOOD -> 100
+        else -> 90
+    }
+    val cycles = if (Build.VERSION.SDK_INT >= 34) {
+        val c = intent?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1) ?: -1
+        if (c >= 0) c else (readSysfsInt("/sys/class/power_supply/battery/cycle_count") ?: -1)
+    } else {
+        readSysfsInt("/sys/class/power_supply/battery/cycle_count") ?: -1
+    }
+
+    return BatteryDetails(
+        levelPct = pct,
+        healthLabel = healthStr,
+        tempC = tempTenths / 10f,
+        voltageMv = voltage,
+        statusLabel = statusStr,
+        pluggedLabel = pluggedStr,
+        technology = tech,
+        designCapacityMah = designMah,
+        effectiveCapacityMah = estimatedFull,
+        currentChargeMah = chargeNowMah,
+        healthPct = healthPct,
+        cycleCount = cycles,
+        currentNowMa = currentNowMa
+    )
+}
+
+suspend fun readNetworkUsage(context: Context): NetworkUsageSummary = withContext(Dispatchers.IO) {
+    val perm = hasUsageStatsPermission(context)
+    val sessionBytes = (TrafficStats.getTotalRxBytes().coerceAtLeast(0L) + TrafficStats.getTotalTxBytes().coerceAtLeast(0L))
+    var wifiMonth = 0L
+    var mobileMonth = 0L
+    val dailyPoints = mutableListOf<Float>()
+
+    if (perm) {
+        try {
+            val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as NetworkStatsManager
+            val cal = Calendar.getInstance()
+            val end = cal.timeInMillis
+            cal.set(Calendar.DAY_OF_MONTH, 1)
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            val start = cal.timeInMillis
+
+            val wifiBucket = nsm.querySummaryForDevice(ConnectivityManager.TYPE_WIFI, null, start, end)
+            wifiMonth = wifiBucket.rxBytes + wifiBucket.txBytes
+
+            val mobBucket = nsm.querySummaryForDevice(ConnectivityManager.TYPE_MOBILE, null, start, end)
+            mobileMonth = mobBucket.rxBytes + mobBucket.txBytes
+
+            // Sample last 14 days activity curve
+            val dayMs = 24L * 3600L * 1000L
+            for (d in 13 downTo 0) {
+                val dEnd = end - d * dayMs
+                val dStart = dEnd - dayMs
+                val wB = nsm.querySummaryForDevice(ConnectivityManager.TYPE_WIFI, null, dStart, dEnd)
+                val mB = nsm.querySummaryForDevice(ConnectivityManager.TYPE_MOBILE, null, dStart, dEnd)
+                val totalDayMb = ((wB.rxBytes + wB.txBytes + mB.rxBytes + mB.txBytes) / (1024f * 1024f)).coerceAtLeast(0f)
+                dailyPoints.add(totalDayMb)
+            }
+        } catch (_: Exception) {
+        }
+    }
+    NetworkUsageSummary(perm, wifiMonth, mobileMonth, sessionBytes, dailyPoints)
+}
+
+suspend fun scanInstalledApps(context: Context): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
+    val pm = context.packageManager
+    val out = mutableListOf<InstalledAppInfo>()
+    val usageOk = hasUsageStatsPermission(context)
+    val ssm = if (usageOk) context.getSystemService(StorageStatsManager::class.java) else null
+
+    val resolvedPkgs = HashSet<String>()
+    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    val resolveList = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        pm.queryIntentActivities(launcherIntent, 0)
+    }
+    resolveList.forEach { resolvedPkgs.add(it.activityInfo.packageName) }
+
+    val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+    } else {
+        @Suppress("DEPRECATION")
+        pm.getInstalledApplications(0)
+    }
+    installed.forEach { resolvedPkgs.add(it.packageName) }
+
+    val riskyPerms = setOf(
+        "android.permission.SYSTEM_ALERT_WINDOW" to "Screen Overlay",
+        "android.permission.REQUEST_INSTALL_PACKAGES" to "Install APKs",
+        "android.permission.READ_SMS" to "Read SMS",
+        "android.permission.RECEIVE_SMS" to "Intercept SMS",
+        "android.permission.ACCESS_FINE_LOCATION" to "Precise Location",
+        "android.permission.CAMERA" to "Camera",
+        "android.permission.RECORD_AUDIO" to "Microphone"
+    )
+
+    for (pkg in resolvedPkgs) {
+        if (pkg == context.packageName) continue
+        try {
+            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(pkg, 0)
+            }
+            val isSys = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val label = pm.getApplicationLabel(appInfo)?.toString() ?: pkg
+
+            val installerPkg = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    pm.getInstallSourceInfo(pkg).installingPackageName
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getInstallerPackageName(pkg)
+                }
+            } catch (_: Exception) {
+                null
+            }
+
+            val sourceLabel = when {
+                isSys -> "System"
+                installerPkg == "com.android.vending" -> "Play Store"
+                installerPkg.isNullOrBlank() -> "Sideloaded / Unknown"
+                else -> installerPkg
+            }
+
+            var sizeBytes = try {
+                File(appInfo.sourceDir).length()
+            } catch (_: Exception) {
+                0L
+            }
+            if (ssm != null) {
+                try {
+                    val st = ssm.queryStatsForPackage(StorageManager.UUID_DEFAULT, pkg, Process.myUserHandle())
+                    sizeBytes = st.appBytes + st.dataBytes + st.cacheBytes
+                } catch (_: Exception) {
+                }
+            }
+
+            val pkgPerms = try {
+                val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
+                }
+                pi.requestedPermissions?.toSet() ?: emptySet()
+            } catch (_: Exception) {
+                emptySet()
+            }
+
+            val foundSensitive = riskyPerms.filter { it.first in pkgPerms }.map { it.second }
+            val reasons = mutableListOf<String>()
+            var risk = 0
+            if (!isSys && sourceLabel == "Sideloaded / Unknown") {
+                reasons.add("Installed outside Google Play Store")
+                risk = 1
+            }
+            if (!isSys && "Screen Overlay" in foundSensitive && "Read SMS" in foundSensitive) {
+                reasons.add("Can read SMS & draw screen overlay")
+                risk = 2
+            } else if (!isSys && sourceLabel == "Sideloaded / Unknown" && "Install APKs" in foundSensitive) {
+                reasons.add("Unknown source with APK install permission")
+                risk = 2
+            }
+
+            out.add(
+                InstalledAppInfo(
+                    packageName = pkg,
+                    appName = label,
+                    isSystem = isSys,
+                    isEnabled = appInfo.enabled,
+                    installerSource = sourceLabel,
+                    approxSizeBytes = sizeBytes,
+                    riskScore = risk,
+                    riskReasons = reasons,
+                    sensitivePermissions = foundSensitive
+                )
+            )
+        } catch (_: Exception) {
+        }
+    }
+    out.sortedWith(compareByDescending<InstalledAppInfo> { !it.isSystem }.thenByDescending { it.approxSizeBytes })
+}
+
+fun detectSocialSource(name: String, relPath: String): String {
+    val combined = "$name $relPath".lowercase()
+    return when {
+        "whatsapp" in combined || "-wa" in combined || "wa0" in combined -> "WhatsApp"
+        "messenger" in combined || "orca" in combined -> "Messenger"
+        "instagram" in combined || "insta" in combined -> "Instagram"
+        "facebook" in combined || "/fb" in combined || "fb_img" in combined -> "Facebook"
+        else -> ""
+    }
+}
+
+fun classifyName(name: String): String {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return when (ext) {
+        "jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp" -> "Photos"
+        "mp4", "mkv", "mov", "avi", "3gp", "webm", "m4v" -> "Videos"
+        "apk", "xapk", "apks" -> "APKs"
+        "mp3", "wav", "m4a", "aac", "ogg", "flac", "opus" -> "Audio"
+        else -> "Files & Docs"
+    }
+}
+
+fun formatBytes(b: Long): String {
+    if (b < 1024) return "$b B"
+    val kb = b / 1024.0
+    if (kb < 1024) return "%.1f KB".format(kb)
+    val mb = kb / 1024.0
+    if (mb < 1024) return "%.2f MB".format(mb)
+    val gb = mb / 1024.0
+    return "%.2f GB".format(gb)
+}
+
+fun rebuildDupGroupsAfterDelete(groups: List<DuplicateGroup>, deleted: Set<Uri>): List<DuplicateGroup> {
+    return groups.mapNotNull { g ->
+        val remaining = g.items.filterNot { it.uri in deleted }
+        if (remaining.size >= 2) g.copy(items = remaining) else null
+    }
+}
+
+suspend fun scanMediaStore(context: Context): List<PhoneItem> = withContext(Dispatchers.IO) {
+    val out = mutableListOf<PhoneItem>()
+    val seen = HashSet<String>()
+    val collections = listOf(
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Photos",
+        MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Videos",
+        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "Audio"
+    )
+    val relColName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH else null
+    val baseProj = if (relColName != null) {
+        arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            relColName
+        )
+    } else {
+        arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED
+        )
+    }
+
+    for ((uri, cat) in collections) {
+        context.contentResolver.query(uri, baseProj, null, null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
+            val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            val modCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            val relCol = if (relColName != null) c.getColumnIndex(relColName) else -1
+            while (c.moveToNext()) {
+                val itemUri = ContentUris.withAppendedId(uri, c.getLong(idCol))
+                if (seen.add(itemUri.toString())) {
+                    val name = c.getString(nameCol) ?: "file"
+                    val rel = if (relCol >= 0) (c.getString(relCol) ?: "") else ""
+                    out.add(
+                        PhoneItem(
+                            uri = itemUri,
+                            name = name,
+                            category = cat,
+                            sizeBytes = c.getLong(sizeCol),
+                            modifiedSec = c.getLong(modCol),
+                            relPath = rel,
+                            socialSource = detectSocialSource(name, rel)
+                        )
+                    )
+                }
+            }
+        }
+    }
+    try {
+        val filesUri = MediaStore.Files.getContentUri("external")
+        context.contentResolver.query(filesUri, baseProj, "${MediaStore.MediaColumns.SIZE} > 0", null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
+            val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            val modCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            val relCol = if (relColName != null) c.getColumnIndex(relColName) else -1
+            var count = 0
+            while (c.moveToNext() && count < 1500) {
+                val name = c.getString(nameCol) ?: continue
+                val cat = classifyName(name)
+                if (cat == "APKs" || cat == "Files & Docs") {
+                    val itemUri = ContentUris.withAppendedId(filesUri, c.getLong(idCol))
+                    if (seen.add(itemUri.toString())) {
+                        val rel = if (relCol >= 0) (c.getString(relCol) ?: "") else ""
+                        out.add(
+                            PhoneItem(
+                                uri = itemUri,
+                                name = name,
+                                category = cat,
+                                sizeBytes = c.getLong(sizeCol),
+                                modifiedSec = c.getLong(modCol),
+                                relPath = rel,
+                                socialSource = detectSocialSource(name, rel)
+                            )
+                        )
+                        count++
+                    }
+                }
+            }
+        }
+    } catch (_: Exception) {
+    }
+    out
+}
+
+private fun computeDHash64(context: Context, uri: Uri): Long? {
+    return try {
+        val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            context.contentResolver.loadThumbnail(uri, Size(96, 96), null)
+        } else {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
+        } ?: return null
+        val scaled = Bitmap.createScaledBitmap(bmp, 9, 8, true)
+        var hash = 0L
+        var bit = 0
+        for (y in 0 until 8) {
+            for (x in 0 until 8) {
+                val p1 = scaled.getPixel(x, y)
+                val p2 = scaled.getPixel(x + 1, y)
+                val l1 = ((p1 shr 16) and 0xFF) * 30 + ((p1 shr 8) and 0xFF) * 59 + (p1 and 0xFF) * 11
+                val l2 = ((p2 shr 16) and 0xFF) * 30 + ((p2 shr 8) and 0xFF) * 59 + (p2 and 0xFF) * 11
+                if (l1 > l2) hash = hash or (1L shl bit)
+                bit++
+            }
+        }
+        hash
+    } catch (_: Exception) {
+        null
+    }
+}
+
+suspend fun findAllDuplicates(context: Context, items: List<PhoneItem>): List<DuplicateGroup> =
+    withContext(Dispatchers.IO) {
+        val result = mutableListOf<DuplicateGroup>()
+        val exactMatched = HashSet<String>()
+
+        val bySize = items.filter { it.sizeBytes > 0 }.groupBy { it.sizeBytes }.values.filter { it.size >= 2 }
+        val byHash = mutableMapOf<String, MutableList<PhoneItem>>()
+        for (grp in bySize) {
+            for (item in grp) {
+                try {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    context.contentResolver.openInputStream(item.uri)?.use { stream ->
+                        val buf = ByteArray(65536)
+                        var read: Int
+                        while (stream.read(buf).also { read = it } != -1) {
+                            digest.update(buf, 0, read)
+                        }
+                    }
+                    val hex = digest.digest().joinToString("") { "%02x".format(it) }
+                    byHash.getOrPut(hex) { mutableListOf() }.add(item)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        var idx = 1
+        for (grp in byHash.values) {
+            if (grp.size >= 2) {
+                val ordered = grp.sortedWith(compareByDescending<PhoneItem> { it.sizeBytes }.thenByDescending { it.modifiedSec })
+                result.add(DuplicateGroup("exact-$idx", "Exact Match 100%", ordered))
+                idx++
+                ordered.drop(1).forEach { exactMatched.add(it.uri.toString()) }
+            }
+        }
+
+        val photoPool = items.filter { it.category == "Photos" && it.uri.toString() !in exactMatched }.take(250)
+        val dhashed = photoPool.mapNotNull { p -> computeDHash64(context, p.uri)?.let { p to it } }
+        val visited = HashSet<Int>()
+        var simIdx = 1
+        for (i in dhashed.indices) {
+            if (i in visited) continue
+            val (p1, h1) = dhashed[i]
+            val cluster = mutableListOf(p1)
+            for (j in i + 1 until dhashed.size) {
+                if (j in visited) continue
+                val (p2, h2) = dhashed[j]
+                val dist = java.lang.Long.bitCount(h1 xor h2)
+                if (dist <= 5) {
+                    visited.add(j)
+                    cluster.add(p2)
+                }
+            }
+            if (cluster.size >= 2) {
+                visited.add(i)
+                val ordered = cluster.sortedWith(compareByDescending<PhoneItem> { it.sizeBytes }.thenByDescending { it.modifiedSec })
+                result.add(DuplicateGroup("sim-$simIdx", "Similar Photo", ordered))
+                simIdx++
+            }
+        }
+
+        result.sortedByDescending { it.reclaimableBytes }
+    }
+
+suspend fun checkLatestRelease(currentBuild: Int): UpdateInfo? = withContext(Dispatchers.IO) {
+    try {
+        val conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5000
+            readTimeout = 5000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "SD-PHONE-CLEANER")
+        }
+        if (conn.responseCode != 200) return@withContext null
+        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val body = json.optString("body", "")
+        val match = Regex("BUILD:(\\d+)").find(body)
+        val remoteBuild = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return@withContext null
+        if (remoteBuild <= currentBuild) return@withContext null
+
+        val assets = json.optJSONArray("assets") ?: return@withContext null
+        var apkUrl: String? = null
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            val name = asset.optString("name", "")
+            if (name.endsWith(".apk", ignoreCase = true)) {
+                apkUrl = asset.optString("browser_download_url", "")
+                break
+            }
+        }
+        if (apkUrl.isNullOrBlank()) return@withContext null
+        UpdateInfo(
+            latestBuild = remoteBuild,
+            title = json.optString("name", "S.D.PHONE CLEANER Update"),
+            downloadUrl = apkUrl
+        )
+    } catch (_: Exception) {
+        null
+    }
+}
