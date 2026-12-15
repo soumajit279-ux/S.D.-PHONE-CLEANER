@@ -10,10 +10,12 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPushButton,
@@ -23,6 +25,7 @@ from PyQt6.QtWidgets import (
 
 from core.classifier import format_bytes, format_timestamp
 from core.models import BackendType, CategoryStats, DuplicateGroup, FileCategory, FileItem
+from core.voice_assistant import SUPPORTED_LANGUAGES, VOICE_PERSONAS, AIBrainMemory, WindowsVoiceGuide
 
 CATEGORY_COLORS = {
     FileCategory.PHOTOS: "#1A73E8",   # Primary Blue
@@ -161,17 +164,17 @@ class LiveAuroraHero(QFrame):
         r = self.rect()
 
         clip_path = QPainterPath()
-        clip_path.addRoundedRect(0, 0, r.width(), r.height(), 18, 18)
+        clip_path.addRoundedRect(1, 1, r.width() - 2, r.height() - 2, 18, 18)
         p.setClipPath(clip_path)
 
         grad = QLinearGradient(0, 0, r.width(), r.height())
-        grad.setColorAt(0.0, QColor("#093A8E"))
-        grad.setColorAt(0.55, QColor("#1A73E8"))
+        grad.setColorAt(0.0, QColor("#041533"))
+        grad.setColorAt(0.48, QColor("#0B4AB8"))
         grad.setColorAt(1.0, QColor("#0EA5E9"))
         p.fillRect(r, grad)
 
         # Flowing aurora waves
-        for idx, (amp, base_y, alpha) in enumerate([(14, r.height() * 0.65, 36), (10, r.height() * 0.42, 26)]):
+        for idx, (amp, base_y, alpha) in enumerate([(14, r.height() * 0.65, 38), (10, r.height() * 0.42, 26)]):
             wave = QPainterPath()
             wave.moveTo(0, base_y)
             for x in range(0, r.width() + 24, 24):
@@ -182,25 +185,30 @@ class LiveAuroraHero(QFrame):
             wave.closeSubpath()
             p.fillPath(wave, QColor(255, 255, 255, alpha))
 
-        # Floating 3D-shaded Tech Bubble Badges drifting across the Cyber-Aurora Hero
+        # Floating 3D-shaded Tech Bubble Badges
         badges = [
-            ("🛡️", 0.56, 0.25),
-            ("⚡", 0.65, 0.68),
-            ("🚀", 0.73, 0.28),
-            ("🔋", 0.80, 0.70),
-            ("✨", 0.87, 0.26),
+            ("🛡️", 0.58, 0.25),
+            ("⚡", 0.66, 0.68),
+            ("🚀", 0.74, 0.28),
+            ("🔋", 0.81, 0.70),
+            ("✨", 0.88, 0.26),
         ]
         for idx, (glyph, fx, fy) in enumerate(badges):
             bx = int(r.width() * fx + 12 * math.cos(self._phase + idx * 1.1))
             by = int(r.height() * fy + 10 * math.sin(self._phase * 1.3 + idx * 0.9))
             p.setBrush(QColor(255, 255, 255, 42))
-            p.setPen(QPen(QColor(255, 255, 255, 95), 1.4))
+            p.setPen(QPen(QColor(125, 211, 252, 130), 1.4))
             p.drawEllipse(bx - 16, by - 16, 32, 32)
             p.setPen(QColor("#FFFFFF"))
             bf = p.font()
             bf.setPointSize(11)
             p.setFont(bf)
             p.drawText(bx - 16, by - 15, 32, 30, Qt.AlignmentFlag.AlignCenter, glyph)
+
+        # Glowing neon cyan HUD border
+        p.setClipping(False)
+        p.setPen(QPen(QColor(56, 189, 248, 175), 1.6))
+        p.drawRoundedRect(1, 1, r.width() - 2, r.height() - 2, 18, 18)
 
         # Orbital Health Ring on left spacer
         cx = 20 + 42
@@ -213,10 +221,9 @@ class LiveAuroraHero(QFrame):
         p.setPen(QPen(QColor("#FFFFFF"), 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawArc(cx - radius, cy - radius, radius * 2, radius * 2, 90 * 16, -span)
 
-        # Animated orbital radar sweep
         sweep_start = int(((-self._phase * 180.0 / math.pi) % 360) * 16)
         p.setPen(QPen(QColor("#7DD3FC"), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawArc(cx - radius - 6, cy - radius - 6, (radius + 6) * 2, (radius + 6) * 2, sweep_start, 70 * 16)
+        p.drawArc(cx - radius - 6, cy - radius - 6, (radius + 6) * 2, (radius + 6) * 2, sweep_start, 75 * 16)
 
         p.setPen(QColor("#FFFFFF"))
         f = p.font()
@@ -256,6 +263,7 @@ class JarvisHudPanel(QFrame):
     def stop_animation(self) -> None:
         if self._timer.isActive():
             self._timer.stop()
+
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -382,6 +390,93 @@ class JarvisHudPanel(QFrame):
                 fill_w = int(bw * min(1.0, max(0.2, ratio + pulse)))
                 p.setBrush(QColor(col))
                 p.drawRoundedRect(bx, by + 4, fill_w, 9, 4, 4)
+
+
+
+class FullCyberCanvasWidget(QWidget):
+    """Full-window animated Blue & White Cyber-HUD canvas behind all cards and tables."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            self._timer.start(50)
+
+    def _tick(self) -> None:
+        self._phase = (self._phase + 0.07) % (2.0 * math.pi)
+        self.update()
+
+    def stop_animation(self) -> None:
+        if self._timer.isActive():
+            self._timer.stop()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self.rect()
+
+        grad = QLinearGradient(0, 0, r.width(), r.height())
+        grad.setColorAt(0.0, QColor("#C8E0FF"))
+        grad.setColorAt(0.45, QColor("#E2EFFF"))
+        grad.setColorAt(1.0, QColor("#BBE6FD"))
+        p.fillRect(r, grad)
+
+        # Full-canvas glowing coordinate grid
+        p.setPen(QPen(QColor(26, 115, 232, 30), 1))
+        for x in range(0, r.width(), 40):
+            p.drawLine(x, 0, x, r.height())
+        for y in range(0, r.height(), 40):
+            p.drawLine(0, y, r.width(), y)
+
+        # Full-height Cyber-Aurora waves top, mid, bottom
+        for idx, (base_frac, amp, col) in enumerate([
+            (0.20, 28, QColor(26, 115, 232, 46)),
+            (0.55, 32, QColor(14, 165, 233, 42)),
+            (0.80, 26, QColor(11, 87, 208, 36)),
+        ]):
+            wave = QPainterPath()
+            base_y = r.height() * base_frac
+            wave.moveTo(0, base_y)
+            for x in range(0, r.width() + 28, 28):
+                y = base_y + amp * math.sin((x / max(1, r.width())) * 4.5 + self._phase * (1 if idx % 2 == 0 else -1) + idx)
+                wave.lineTo(x, y)
+            wave.lineTo(r.width(), r.height())
+            wave.lineTo(0, r.height())
+            wave.closeSubpath()
+            p.fillPath(wave, col)
+
+        # Subtle JARVIS orbital watermark rings bottom-right & center-left
+        for (cx, cy, rad) in [
+            (int(r.width() * 0.88), int(r.height() * 0.78), 115),
+            (int(r.width() * 0.34), int(r.height() * 0.86), 85),
+        ]:
+            p.setPen(QPen(QColor(26, 115, 232, 36), 2.5, Qt.PenStyle.DashLine))
+            p.drawEllipse(cx - rad, cy - rad, rad * 2, rad * 2)
+            p.setPen(QPen(QColor(14, 165, 233, 48), 2.0))
+            p.drawEllipse(cx - int(rad * 0.7), cy - int(rad * 0.7), int(rad * 1.4), int(rad * 1.4))
+
+        # Floating 3D tech capsules across the whole window canvas
+        floaters = [
+            ("🛡️", 0.28, 0.24),
+            ("⚡", 0.94, 0.32),
+            ("🚀", 0.52, 0.62),
+            ("🔋", 0.92, 0.76),
+            ("📦", 0.36, 0.91),
+            ("✨", 0.72, 0.92),
+        ]
+        for idx, (glyph, fx, fy) in enumerate(floaters):
+            bx = int(r.width() * fx + 14 * math.cos(self._phase + idx))
+            by = int(r.height() * fy + 12 * math.sin(self._phase * 1.2 + idx))
+            p.setBrush(QColor(255, 255, 255, 165))
+            p.setPen(QPen(QColor(56, 189, 248, 170), 1.5))
+            p.drawEllipse(bx - 18, by - 18, 36, 36)
+            p.setPen(QColor("#0B57D0"))
+            f = p.font()
+            f.setPointSize(12)
+            p.setFont(f)
+            p.drawText(bx - 18, by - 16, 36, 34, Qt.AlignmentFlag.AlignCenter, glyph)
 
 
 class StorageBreakdownBar(QWidget):
@@ -719,3 +814,131 @@ class PhonePortalDialog(QDialog):
         btns.addWidget(btn_zip)
         btns.addWidget(btn_close)
         lay.addLayout(btns)
+
+
+class AISetupDialog(QDialog):
+    """Google Sign-In / Profile, Language, Male/Female Voice Persona, and AI Brain Memory."""
+
+    def __init__(
+        self,
+        memory: AIBrainMemory,
+        voice: WindowsVoiceGuide,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.memory = memory
+        self.voice = voice
+        self.setWindowTitle("S.D. AI Voice Copilot — Sign In, Language & Voices")
+        self.setMinimumWidth(520)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(12)
+
+        hdr = QFrame()
+        hdr.setObjectName("BlueBanner")
+        h_lay = QVBoxLayout(hdr)
+        h_lay.setContentsMargins(14, 12, 14, 12)
+        t = QLabel("🤖 S.D. AI Voice Guide & Brain Memory")
+        t.setStyleSheet("color: #0B57D0; font-size: 16px; font-weight: 800;")
+        d = QLabel(
+            "Sign in with Google or set your profile, pick any language & Male/Female voice, "
+            "and let S.D. AI guide you based ONLY on screens inside this app."
+        )
+        d.setWordWrap(True)
+        d.setStyleSheet("color: #1E3A8A; font-size: 12px;")
+        h_lay.addWidget(t)
+        h_lay.addWidget(d)
+        lay.addWidget(hdr)
+
+        # Google Sign-In / Account Row
+        acct_row = QHBoxLayout()
+        self.inp_name = QLineEdit(memory.user_name or "")
+        self.inp_name.setPlaceholderText("Your Name (e.g. Soumajit)")
+        self.inp_email = QLineEdit(memory.user_email or "")
+        self.inp_email.setPlaceholderText("Google Email (e.g. name@gmail.com)")
+        btn_google = QPushButton("G Sign In with Google")
+        btn_google.setObjectName("SecondaryBtn")
+        btn_google.clicked.connect(self._open_google_signin)
+        acct_row.addWidget(self.inp_name, 1)
+        acct_row.addWidget(self.inp_email, 1)
+        acct_row.addWidget(btn_google)
+        lay.addLayout(acct_row)
+
+        # Language Selector
+        lang_row = QHBoxLayout()
+        lbl_l = QLabel("AI Language:")
+        lbl_l.setStyleSheet("color: #0F172A; font-weight: 700;")
+        lang_row.addWidget(lbl_l)
+        self.combo_lang = QComboBox()
+        for code, lbl in SUPPORTED_LANGUAGES:
+            self.combo_lang.addItem(lbl, code)
+        idx_l = max(0, self.combo_lang.findData(memory.language))
+        self.combo_lang.setCurrentIndex(idx_l)
+        lang_row.addWidget(self.combo_lang, 1)
+        lay.addLayout(lang_row)
+
+        # Male / Female Voice Selector
+        v_row = QHBoxLayout()
+        lbl_v = QLabel("Voice Persona (Male / Female):")
+        lbl_v.setStyleSheet("color: #0F172A; font-weight: 700;")
+        v_row.addWidget(lbl_v)
+        self.combo_voice = QComboBox()
+        for vid, lbl, _g, _r in VOICE_PERSONAS:
+            self.combo_voice.addItem(lbl, vid)
+        idx_v = max(0, self.combo_voice.findData(memory.voice_persona))
+        self.combo_voice.setCurrentIndex(idx_v)
+        btn_test_v = QPushButton("🔊 Test Voice")
+        btn_test_v.setObjectName("SecondaryBtn")
+        btn_test_v.clicked.connect(self._test_voice)
+        v_row.addWidget(self.combo_voice, 1)
+        v_row.addWidget(btn_test_v)
+        lay.addLayout(v_row)
+
+        self.chk_ai = QCheckBox("Enable In-App Screen-Aware AI Voice Guidance && Brain Memory")
+        self.chk_ai.setChecked(memory.ai_enabled)
+        self.chk_ai.setStyleSheet("font-weight: 700; color: #0F172A;")
+        lay.addWidget(self.chk_ai)
+
+        mem_lbl = QLabel(
+            f"Brain Memory: {memory.cleanup_sessions} past cleanup(s) remembered • "
+            f"{format_bytes(memory.total_freed_lifetime)} freed lifetime • Sees in-app screens only."
+        )
+        mem_lbl.setStyleSheet("color: #334155; font-size: 11px;")
+        lay.addWidget(mem_lbl)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        btn_skip = QPushButton("Continue as Guest")
+        btn_skip.setObjectName("SecondaryBtn")
+        btn_skip.clicked.connect(self.reject)
+        btn_save = QPushButton("Save && Activate AI Guide")
+        btn_save.setObjectName("PrimaryBtn")
+        btn_save.clicked.connect(self._save)
+        btns.addWidget(btn_skip)
+        btns.addWidget(btn_save)
+        lay.addLayout(btns)
+
+    def _open_google_signin(self) -> None:
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl("https://accounts.google.com/"))
+        if not self.inp_name.text().strip():
+            self.inp_name.setText("Soumajit")
+
+    def _test_voice(self) -> None:
+        self.memory.language = str(self.combo_lang.currentData() or "en")
+        self.memory.voice_persona = str(self.combo_voice.currentData() or "female_warm")
+        self.voice.set_enabled(True)
+        self.voice.speak("Hello! I am your S.D. Phone Cleaner AI assistant. I only read screens inside this app to help you clean safely.")
+
+    def _save(self) -> None:
+        self.memory.user_name = self.inp_name.text().strip()
+        self.memory.user_email = self.inp_email.text().strip()
+        self.memory.signed_in = True
+        self.memory.language = str(self.combo_lang.currentData() or "en")
+        self.memory.voice_persona = str(self.combo_voice.currentData() or "female_warm")
+        self.voice.set_enabled(self.chk_ai.isChecked())
+        self.memory.save()
+        self.accept()

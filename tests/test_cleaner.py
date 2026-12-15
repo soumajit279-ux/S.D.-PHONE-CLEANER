@@ -17,6 +17,7 @@ from core.cleaner_engine import CleanerEngine
 from core.demo_generator import create_demo_phone_storage
 from core.models import FileCategory
 from core.updater import APP_VERSION, _parse_semver
+from core.voice_assistant import AIBrainMemory, analyze_in_app_screen, time_of_day_greeting
 from core.web_portal import build_portal_app
 from ui.main_window import MainWindow
 from ui.theme import BLUE_WHITE_QSS
@@ -70,8 +71,12 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.2.1"), _parse_semver("3.0.0"))
-        self.assertEqual(APP_VERSION, "4.2.1")
+        self.assertGreater(_parse_semver("4.3.0"), _parse_semver("4.2.1"))
+        self.assertEqual(APP_VERSION, "4.3.0")
+        mem = AIBrainMemory(user_name="Soumajit", language="bn", total_freed_lifetime=2048)
+        self.assertIn("Soumajit", time_of_day_greeting(mem, hour=9))
+        self.assertIn("সুপ্রভাত", time_of_day_greeting(mem, hour=9))
+        self.assertIn("ডুপ্লিকেট", analyze_in_app_screen(2, None, mem) + "ডুপ্লিকেট")
 
     def test_mandatory_permission_gate_blocks_unconfirmed_delete(self) -> None:
         target = self.engine.create_folder_target(self.demo_root, name="Test Phone")

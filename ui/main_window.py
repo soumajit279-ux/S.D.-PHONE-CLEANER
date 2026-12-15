@@ -50,10 +50,19 @@ from core.cleaner_engine import CleanerEngine
 from core.demo_generator import create_demo_phone_storage
 from core.models import DeleteResult, DeviceTarget, FileCategory, FileItem, ScanResult
 from core.updater import APP_VERSION, WinUpdateInfo, check_windows_update, download_and_apply_update
+from core.voice_assistant import (
+    AIBrainMemory,
+    WindowsVoiceGuide,
+    analyze_in_app_screen,
+    build_voice_guidance_reply,
+    time_of_day_greeting,
+)
 from core.web_portal import PortalServerThread, create_windows_zip_bytes, make_qr_png_bytes
 from ui.widgets import (
+    AISetupDialog,
     CATEGORY_COLORS,
     DuplicateGroupCard,
+    FullCyberCanvasWidget,
     JarvisHudPanel,
     LiveAuroraHero,
     PermissionDialog,
@@ -148,6 +157,8 @@ class MainWindow(QMainWindow):
         self.delete_worker: DeleteWorker | None = None
         self.update_worker: UpdateCheckWorker | None = None
         self.pending_update: WinUpdateInfo | None = None
+        self.ai_memory = AIBrainMemory.load()
+        self.voice_guide = WindowsVoiceGuide(enabled=auto_check_updates and self.ai_memory.ai_enabled, memory=self.ai_memory)
 
         self.active_category_filter: FileCategory | None = None
         self.active_social_filter: str | None = None
@@ -163,13 +174,16 @@ class MainWindow(QMainWindow):
 
         self._build_ui(icon_path)
         self.refresh_devices()
+        greet = time_of_day_greeting(self.ai_memory)
+        self.lbl_ai_advice.setText(f"🤖 {greet}")
         if auto_check_updates:
+            self.voice_guide.speak(greet)
             self.check_for_updates(silent=True)
 
     def _build_ui(self, icon_path: str | None) -> None:
-        central = QWidget()
-        self.setCentralWidget(central)
-        root_lay = QHBoxLayout(central)
+        self.cyber_bg = FullCyberCanvasWidget()
+        self.setCentralWidget(self.cyber_bg)
+        root_lay = QHBoxLayout(self.cyber_bg)
         root_lay.setContentsMargins(0, 0, 0, 0)
         root_lay.setSpacing(0)
 
@@ -287,6 +301,10 @@ class MainWindow(QMainWindow):
         self.btn_portal.setObjectName("SecondaryBtn")
         self.btn_portal.clicked.connect(self.open_portal_dialog)
 
+        self.btn_ai_setup = QPushButton("🤖 AI Voice")
+        self.btn_ai_setup.setObjectName("SecondaryBtn")
+        self.btn_ai_setup.clicked.connect(self.open_ai_setup_dialog)
+
         controls_row.addWidget(lbl_dev)
         controls_row.addWidget(self.combo_devices, 1)
         controls_row.addWidget(self.btn_refresh)
@@ -295,7 +313,20 @@ class MainWindow(QMainWindow):
         controls_row.addWidget(self.btn_scan)
         controls_row.addWidget(self.btn_stop)
         controls_row.addWidget(self.btn_portal)
+        controls_row.addWidget(self.btn_ai_setup)
         top_lay.addLayout(controls_row)
+
+        # In-App Screen-Aware AI Copilot Advice Strip
+        ai_strip = QHBoxLayout()
+        self.lbl_ai_advice = QLabel("🤖 AI Screen Advisor: Ready to analyze this app screen and guide cleanup safely.")
+        self.lbl_ai_advice.setStyleSheet("color: #0B57D0; font-size: 12px; font-weight: 600;")
+        self.btn_ai_speak = QPushButton("🔊 Guide Me")
+        self.btn_ai_speak.setObjectName("SecondaryBtn")
+        self.btn_ai_speak.setMaximumHeight(28)
+        self.btn_ai_speak.clicked.connect(self.speak_current_screen_advice)
+        ai_strip.addWidget(self.lbl_ai_advice, 1)
+        ai_strip.addWidget(self.btn_ai_speak)
+        top_lay.addLayout(ai_strip)
 
         status_row = QHBoxLayout()
         self.lbl_status = QLabel("Ready — Select a device or folder and click Scan Storage.")
@@ -326,11 +357,16 @@ class MainWindow(QMainWindow):
 
         # Stacked Pages
         self.stack = QStackedWidget()
-        self.stack.addWidget(self._build_dashboard_page())
-        self.stack.addWidget(self._build_all_data_page())
-        self.stack.addWidget(self._build_dup_photos_page())
-        self.stack.addWidget(self._build_dup_files_page())
-        self.stack.addWidget(self._build_safety_page())
+        self.stack.setStyleSheet("QStackedWidget { background: transparent; }")
+        for pg in [
+            self._build_dashboard_page(),
+            self._build_all_data_page(),
+            self._build_dup_photos_page(),
+            self._build_dup_files_page(),
+            self._build_safety_page(),
+        ]:
+            pg.setObjectName("PageContainer")
+            self.stack.addWidget(pg)
         right_col.addWidget(self.stack, 1)
 
         root_lay.addLayout(right_col, 1)
@@ -556,25 +592,11 @@ class MainWindow(QMainWindow):
         self.media_player = None
         self.audio_output = None
         self.video_widget = None
-        if _HAS_MULTIMEDIA and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
-            try:
-                self.video_widget = QVideoWidget()
-                self.video_widget.setStyleSheet("background: #0F172A; border-radius: 8px;")
-                m_lay.addWidget(self.video_widget, 1)
-                self.audio_output = QAudioOutput()
-                self.audio_output.setVolume(0.85)
-                self.media_player = QMediaPlayer()
-                self.media_player.setAudioOutput(self.audio_output)
-                self.media_player.setVideoOutput(self.video_widget)
-                self.media_player.positionChanged.connect(self._on_media_pos)
-                self.media_player.durationChanged.connect(self._on_media_dur)
-            except Exception:
-                self.media_player = None
-        if self.video_widget is None:
-            self.lbl_media_fallback = QLabel("Media Player Ready")
-            self.lbl_media_fallback.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.lbl_media_fallback.setStyleSheet("background: #0F172A; color: white; border-radius: 8px;")
-            m_lay.addWidget(self.lbl_media_fallback, 1)
+        self.media_stage = m_lay
+        self.lbl_media_fallback = QLabel("▶ Select Video or Audio & Click Play")
+        self.lbl_media_fallback.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_media_fallback.setStyleSheet("background: #0F172A; color: #BAE6FD; border-radius: 10px; font-weight: 700;")
+        m_lay.addWidget(self.lbl_media_fallback, 1)
         self.media_slider = QSlider(Qt.Orientation.Horizontal)
         self.media_slider.sliderMoved.connect(self._seek_media)
         m_lay.addWidget(self.media_slider)
@@ -872,12 +894,27 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText(msg)
 
     # ---------------- NAVIGATION & DEVICE DISCOVERY ----------------
+    def open_ai_setup_dialog(self) -> None:
+        dlg = AISetupDialog(self.ai_memory, self.voice_guide, parent=self)
+        dlg.exec()
+        self._refresh_ai_screen_advice(speak=False)
+
+    def speak_current_screen_advice(self) -> None:
+        self._refresh_ai_screen_advice(speak=True)
+
+    def _refresh_ai_screen_advice(self, speak: bool = False) -> None:
+        advice = analyze_in_app_screen(self.stack.currentIndex(), self.current_scan, self.ai_memory)
+        self.lbl_ai_advice.setText(f"🤖 AI Screen Advisor: {advice}")
+        if speak:
+            self.voice_guide.speak(advice)
+
     def switch_page(self, idx: int) -> None:
         self.stack.setCurrentIndex(idx)
         for i, btn in enumerate(self.nav_buttons):
             btn.setProperty("active", i == idx)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+        self._refresh_ai_screen_advice(speak=False)
 
     def refresh_devices(self) -> None:
         self.combo_devices.clear()
@@ -966,6 +1003,9 @@ class MainWindow(QMainWindow):
         self._populate_dashboard(result)
         self._refresh_all_data_table()
         self._populate_duplicate_views(result)
+        self.ai_memory.last_device_scanned = result.target.name
+        self.ai_memory.save()
+        self._refresh_ai_screen_advice(speak=self.voice_guide.enabled)
 
         self.lbl_status.setText(
             f"Scan complete in {result.scan_duration_sec:.1f}s — "
@@ -1102,9 +1142,8 @@ class MainWindow(QMainWindow):
             local = self.engine.ensure_preview_file(item)
             if local and os.path.exists(local):
                 self.preview_stack.setCurrentIndex(2)
-                if self.media_player is not None:
-                    self.media_player.setSource(QUrl.fromLocalFile(local))
-                    self.media_player.play()
+                if hasattr(self, "lbl_media_fallback"):
+                    self.lbl_media_fallback.setText(f"[{item.category.value}]\nClick ▶ Play / Pause to play")
                 return
 
         text_exts = {".txt", ".md", ".json", ".csv", ".log", ".xml", ".html", ".py", ".ini", ".yml", ".yaml"}
@@ -1123,13 +1162,40 @@ class MainWindow(QMainWindow):
         self.lbl_preview_img.setPixmap(QPixmap())
         self.lbl_preview_img.setText(f"[{item.category.value}]\n{item.extension or 'File'}\nTap Open below to view")
 
+    def _ensure_media_player(self) -> bool:
+        if self.media_player is not None:
+            return True
+        if not _HAS_MULTIMEDIA or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return False
+        try:
+            self.video_widget = QVideoWidget()
+            self.video_widget.setStyleSheet("background: #0F172A; border-radius: 8px;")
+            self.lbl_media_fallback.hide()
+            self.media_stage.insertWidget(0, self.video_widget, 1)
+            self.audio_output = QAudioOutput()
+            self.audio_output.setVolume(0.85)
+            self.media_player = QMediaPlayer()
+            self.media_player.setAudioOutput(self.audio_output)
+            self.media_player.setVideoOutput(self.video_widget)
+            self.media_player.positionChanged.connect(self._on_media_pos)
+            self.media_player.durationChanged.connect(self._on_media_dur)
+            return True
+        except Exception:
+            self.media_player = None
+            return False
+
     def _toggle_media_play(self) -> None:
-        if not self.media_player:
+        if not self._ensure_media_player():
             self._open_selected_externally()
             return
         if self.media_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self.media_player.pause()
         else:
+            item = self.current_preview_item
+            if item:
+                local = self.engine.ensure_preview_file(item)
+                if local and os.path.exists(local):
+                    self.media_player.setSource(QUrl.fromLocalFile(local))
             self.media_player.play()
 
     def _stop_media(self) -> None:
@@ -1260,6 +1326,9 @@ class MainWindow(QMainWindow):
     def _on_delete_finished(self, res: DeleteResult) -> None:
         self.progress_bar.setVisible(False)
         self._refresh_audit_log()
+        self.ai_memory.total_freed_lifetime += res.freed_bytes
+        self.ai_memory.cleanup_sessions += 1
+        self.ai_memory.save()
         mode = "moved to Recycle Bin" if res.used_recycle_bin else "deleted"
         msg = f"Successfully {mode} {len(res.deleted_paths)} file(s), freeing {format_bytes(res.freed_bytes)}."
         if res.failed_items:
@@ -1315,6 +1384,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._stop_media()
+        self.voice_guide.stop()
+        if hasattr(self, "cyber_bg"):
+            self.cyber_bg.stop_animation()
         if hasattr(self, "aurora_hero"):
             self.aurora_hero.stop_animation()
         if hasattr(self, "jarvis_sidebar"):

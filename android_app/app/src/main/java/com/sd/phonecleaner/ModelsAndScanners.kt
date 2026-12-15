@@ -23,6 +23,7 @@ import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.util.Size
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -32,6 +33,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Calendar
+import java.util.Locale
 
 data class PhoneItem(
     val uri: Uri,
@@ -148,6 +150,69 @@ private const val KEY_MED_NAME = "med_name"
 private const val KEY_MED_BLOOD = "med_blood"
 private const val KEY_MED_CONTACT = "med_contact"
 private const val KEY_MED_NOTES = "med_notes"
+private const val KEY_AI_SIGNED_IN = "ai_signed_in"
+private const val KEY_AI_USER_NAME = "ai_user_name"
+private const val KEY_AI_USER_EMAIL = "ai_user_email"
+private const val KEY_AI_LANG = "ai_lang"
+private const val KEY_AI_VOICE = "ai_voice"
+private const val KEY_AI_ENABLED = "ai_enabled"
+private const val KEY_AI_LIFETIME_FREED = "ai_lifetime_freed"
+private const val KEY_AI_SESSIONS = "ai_sessions"
+
+data class AiBrainState(
+    val signedIn: Boolean = false,
+    val userName: String = "",
+    val userEmail: String = "",
+    val languageCode: String = "en",
+    val voiceId: String = "female_warm",
+    val aiEnabled: Boolean = true,
+    val lifetimeFreedBytes: Long = 0L,
+    val sessionCount: Int = 0
+)
+
+fun loadAiBrainState(context: Context): AiBrainState {
+    val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return AiBrainState(
+        signedIn = p.getBoolean(KEY_AI_SIGNED_IN, false),
+        userName = p.getString(KEY_AI_USER_NAME, "") ?: "",
+        userEmail = p.getString(KEY_AI_USER_EMAIL, "") ?: "",
+        languageCode = p.getString(KEY_AI_LANG, "en") ?: "en",
+        voiceId = p.getString(KEY_AI_VOICE, "female_warm") ?: "female_warm",
+        aiEnabled = p.getBoolean(KEY_AI_ENABLED, true),
+        lifetimeFreedBytes = p.getLong(KEY_AI_LIFETIME_FREED, 0L),
+        sessionCount = p.getInt(KEY_AI_SESSIONS, 0)
+    )
+}
+
+fun saveAiBrainState(context: Context, state: AiBrainState) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        .putBoolean(KEY_AI_SIGNED_IN, state.signedIn)
+        .putString(KEY_AI_USER_NAME, state.userName)
+        .putString(KEY_AI_USER_EMAIL, state.userEmail)
+        .putString(KEY_AI_LANG, state.languageCode)
+        .putString(KEY_AI_VOICE, state.voiceId)
+        .putBoolean(KEY_AI_ENABLED, state.aiEnabled)
+        .putLong(KEY_AI_LIFETIME_FREED, state.lifetimeFreedBytes)
+        .putInt(KEY_AI_SESSIONS, state.sessionCount)
+        .apply()
+}
+
+data class VoicePersonaOption(val id: String, val label: String, val pitch: Float, val rate: Float)
+
+val AI_VOICE_PERSONAS = listOf(
+    VoicePersonaOption("female_warm", "Ananya (Female • Warm)", 1.08f, 1.0f),
+    VoicePersonaOption("male_jarvis", "JARVIS Core (Male • Deep)", 0.80f, 0.96f),
+    VoicePersonaOption("female_crisp", "Nova AI (Female • Crisp)", 1.18f, 1.08f),
+    VoicePersonaOption("male_calm", "Aarav (Male • Calm)", 0.90f, 0.98f)
+)
+
+val AI_LANGUAGES = listOf(
+    "en" to "English",
+    "bn" to "বাংলা (Bengali)",
+    "hi" to "हिन्दी (Hindi)",
+    "es" to "Español",
+    "ar" to "العربية"
+)
 
 private const val VERSION_JSON_RAW_URL =
     "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"

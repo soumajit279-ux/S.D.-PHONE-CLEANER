@@ -2,15 +2,24 @@
 
 BLUE_WHITE_QSS = """
 QMainWindow, QDialog {
-    background-color: #F4F8FF;
-    color: #1E293B;
+    background-color: #DCEAFE;
+    color: #0F172A;
     font-family: "Segoe UI", Arial, sans-serif;
     font-size: 13px;
 }
 
+QLabel {
+    color: #0F172A;
+    background-color: transparent;
+}
+
+QStackedWidget, QWidget#PageContainer {
+    background-color: transparent;
+}
+
 QWidget#Sidebar {
-    background-color: #FFFFFF;
-    border-right: 1px solid #DCE6F5;
+    background-color: rgba(244, 249, 255, 0.80);
+    border-right: 1.5px solid #93C5FD;
 }
 
 QLabel#BrandTitle {
@@ -48,19 +57,19 @@ QPushButton#NavBtn[active="true"] {
 }
 
 QFrame#TopBar {
-    background-color: #FFFFFF;
-    border-bottom: 1px solid #DCE6F5;
+    background-color: rgba(255, 255, 255, 0.82);
+    border-bottom: 1.5px solid #93C5FD;
 }
 
 QFrame#Card {
-    background-color: #FFFFFF;
-    border: 1px solid #DCE6F5;
-    border-radius: 14px;
+    background-color: rgba(255, 255, 255, 0.86);
+    border: 1.5px solid #93C5FD;
+    border-radius: 15px;
 }
 
 QFrame#BlueBanner {
-    background-color: #E8F0FE;
-    border: 1px solid #BFDBFE;
+    background-color: rgba(232, 240, 254, 0.90);
+    border: 1.5px solid #60A5FA;
     border-radius: 12px;
 }
 
@@ -157,13 +166,13 @@ QComboBox:focus, QLineEdit:focus {
 }
 
 QTableWidget {
-    background-color: #FFFFFF;
-    alternate-background-color: #F8FAFC;
-    color: #1E293B;
-    border: 1px solid #DCE6F5;
-    border-radius: 10px;
-    gridline-color: #EEF2F7;
-    selection-background-color: #E8F0FE;
+    background-color: rgba(255, 255, 255, 0.84);
+    alternate-background-color: rgba(239, 246, 255, 0.72);
+    color: #0F172A;
+    border: 1.5px solid #93C5FD;
+    border-radius: 12px;
+    gridline-color: #DBEAFE;
+    selection-background-color: #DBEAFE;
     selection-color: #0B57D0;
 }
 

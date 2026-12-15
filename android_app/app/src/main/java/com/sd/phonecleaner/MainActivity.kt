@@ -1,6 +1,7 @@
 package com.sd.phonecleaner
 
 import android.Manifest
+import android.accounts.AccountManager
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
@@ -64,6 +67,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -113,19 +118,25 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
 
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFD9E8FF), Color(0xFFF3F8FF), Color(0xFFE0F2FE), Color(0xFFF8FAFF))
+                    colors = listOf(Color(0xFFC5DCFF), Color(0xFFDBEAFE), Color(0xFFBAE6FD), Color(0xFFD6E8FF))
                 )
             )
 
             if (!lowRam) {
-                val step = 64f
+                val step = 52f
                 var gx = step * 0.5f
                 while (gx < w) {
+                    drawLine(
+                        color = BrandBlue.copy(alpha = 0.06f),
+                        start = Offset(gx, 0f),
+                        end = Offset(gx, h),
+                        strokeWidth = 1f
+                    )
                     var gy = step * 0.5f
                     while (gy < h) {
                         drawCircle(
-                            color = BrandBlue.copy(alpha = 0.055f),
-                            radius = 2.0f,
+                            color = DeepBlue.copy(alpha = 0.09f),
+                            radius = 2.2f,
                             center = Offset(gx, gy)
                         )
                         gy += step
@@ -136,9 +147,9 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
 
             val waveCount = if (lowRam) 2 else 3
             val waveConfigs = listOf(
-                Triple(h * 0.19f, 48f, BrandBlue.copy(alpha = 0.14f)),
-                Triple(h * 0.50f, 40f, CyanGlow.copy(alpha = 0.12f)),
-                Triple(h * 0.80f, 34f, SkyBlue.copy(alpha = 0.10f))
+                Triple(h * 0.19f, 54f, BrandBlue.copy(alpha = 0.22f)),
+                Triple(h * 0.52f, 46f, CyanGlow.copy(alpha = 0.20f)),
+                Triple(h * 0.82f, 42f, DeepBlue.copy(alpha = 0.16f))
             )
             for (idx in 0 until waveCount) {
                 val (baseY, amp, tint) = waveConfigs[idx]
@@ -251,10 +262,129 @@ fun SDPhoneCleanerApp() {
     var showToolsEditor by remember { mutableStateOf(false) }
     var showMedicalDialog by remember { mutableStateOf(false) }
     var showAppLockDialog by remember { mutableStateOf(false) }
+    var aiState by remember { mutableStateOf(loadAiBrainState(context)) }
+    var showAiDialog by remember { mutableStateOf(!aiState.signedIn) }
 
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var updateCheckMessage by remember { mutableStateOf<String?>(null) }
+
+    var ttsReady by remember { mutableStateOf(false) }
+    val tts = remember {
+        var engineRef: TextToSpeech? = null
+        engineRef = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true
+            }
+        }
+        engineRef
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            try {
+                tts.stop()
+                tts.shutdown()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun speakAi(text: String, stateOverride: AiBrainState = aiState) {
+        if (!stateOverride.aiEnabled || !ttsReady || text.isBlank()) return
+        try {
+            val loc = when (stateOverride.languageCode) {
+                "bn" -> Locale("bn", "IN")
+                "hi" -> Locale("hi", "IN")
+                "es" -> Locale("es", "ES")
+                "ar" -> Locale("ar", "SA")
+                else -> Locale("en", "IN")
+            }
+            tts.language = loc
+            val persona = AI_VOICE_PERSONAS.firstOrNull { it.id == stateOverride.voiceId } ?: AI_VOICE_PERSONAS.first()
+            tts.setPitch(persona.pitch)
+            tts.setSpeechRate(persona.rate)
+            val voices = tts.voices
+            if (voices != null) {
+                val wantMale = stateOverride.voiceId.contains("male")
+                val match = voices.firstOrNull { v ->
+                    v.locale.language == loc.language &&
+                        ((wantMale && v.name.contains("male", ignoreCase = true) && !v.name.contains("female", ignoreCase = true)) ||
+                            (!wantMale && v.name.contains("female", ignoreCase = true)))
+                }
+                if (match != null) tts.voice = match
+            }
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sd_ai_msg")
+        } catch (_: Exception) {
+        }
+    }
+
+    fun timeGreeting(st: AiBrainState): String {
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val slot = when (h) {
+            in 5..11 -> "morning"
+            in 12..16 -> "afternoon"
+            in 17..20 -> "evening"
+            else -> "night"
+        }
+        val who = if (st.userName.isNotBlank()) " ${st.userName}" else ""
+        return when (st.languageCode) {
+            "bn" -> {
+                val g = mapOf("morning" to "সুপ্রভাত", "afternoon" to "শুভ অপরাহ্ণ", "evening" to "শুভ সন্ধ্যা", "night" to "শুভ রাত্রি")[slot]!!
+                "$g$who! আমি আপনার এস ডি এআই ভয়েস অ্যাসিস্ট্যান্ট।"
+            }
+            "hi" -> {
+                val g = mapOf("morning" to "सुप्रभात", "afternoon" to "शुभ दोपहर", "evening" to "शुभ संध्या", "night" to "शुभ रात्रि")[slot]!!
+                "$g$who! मैं एस डी एआई असिस्टेंट हूँ।"
+            }
+            "es" -> {
+                val g = mapOf("morning" to "Buenos días", "afternoon" to "Buenas tardes", "evening" to "Buenas tardes", "night" to "Buenas noches")[slot]!!
+                "$g$who! Bienvenido a S.D. Phone Cleaner."
+            }
+            else -> {
+                val g = mapOf("morning" to "Good morning", "afternoon" to "Good afternoon", "evening" to "Good evening", "night" to "Good night")[slot]!!
+                "$g$who! Welcome to S.D. Phone Cleaner."
+            }
+        }
+    }
+
+    val voiceCommandLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.lowercase() ?: ""
+            val reply = when {
+                "dup" in spoken || "photo" in spoken || "ডুপ্লিকেট" in spoken -> {
+                    subRoute = ActiveRoute.Home; bottomTab = 2
+                    "Opening Duplicate Photos. I keep best originals safe and guide extra cleanup."
+                }
+                "whatsapp" in spoken || "video" in spoken || "file" in spoken || "doc" in spoken -> {
+                    subRoute = ActiveRoute.Home; bottomTab = 1
+                    "Opening Social Media Cleaners and media preview."
+                }
+                "bat" in spoken || "mah" in spoken || "ব্যাটারি" in spoken -> {
+                    subRoute = ActiveRoute.Battery
+                    "Opening Battery Health showing original versus current mAh capacity."
+                }
+                "virus" in spoken || "risk" in spoken -> {
+                    subRoute = ActiveRoute.Viruses
+                    "Opening Virus and Risk Scanner."
+                }
+                "boost" in spoken || "ram" in spoken -> {
+                    subRoute = ActiveRoute.Boost
+                    "Opening System Boost."
+                }
+                else -> "You can say scan phone, duplicate photos, WhatsApp, or battery health."
+            }
+            speakAi(reply)
+        }
+    }
+
+    LaunchedEffect(ttsReady) {
+        if (ttsReady && aiState.signedIn && aiState.aiEnabled) {
+            delay(350)
+            speakAi(timeGreeting(aiState))
+        }
+    }
 
     LaunchedEffect(Unit) {
         val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER)
@@ -275,6 +405,13 @@ fun SDPhoneCleanerApp() {
             selectedUris = emptySet()
             deviceSpace = readDeviceSpace(context)
             scanStatus = "Cleaned ${formatBytes(removedBytes)}"
+            val nextAi = aiState.copy(
+                lifetimeFreedBytes = aiState.lifetimeFreedBytes + removedBytes,
+                sessionCount = aiState.sessionCount + 1
+            )
+            aiState = nextAi
+            saveAiBrainState(context, nextAi)
+            speakAi("Cleanup complete! Freed ${formatBytes(removedBytes)} safely.", nextAi)
         }
     }
 
@@ -410,6 +547,9 @@ fun SDPhoneCleanerApp() {
                                 fontSize = 11.sp
                             )
                         }
+                        IconButton(onClick = { showAiDialog = true }) {
+                            Icon(Icons.Rounded.RecordVoiceOver, contentDescription = "AI Voice & Account", tint = Color.White)
+                        }
                         IconButton(onClick = {
                             scope.launch {
                                 updateCheckMessage = "Checking for updates..."
@@ -477,8 +617,34 @@ fun SDPhoneCleanerApp() {
                 }
             }
         ) { pad ->
-            Box(modifier = Modifier.padding(pad).fillMaxSize()) {
-                when (val route = subRoute) {
+            val adviceText = buildAndroidScreenAdvice(
+                subRoute = subRoute,
+                bottomTab = bottomTab,
+                itemCount = itemsList.size,
+                dupGroupCount = dupGroups.size,
+                reclaimBytes = totalReclaimable,
+                aiState = aiState
+            )
+            Column(modifier = Modifier.padding(pad).fillMaxSize()) {
+                AiCopilotBanner(
+                    advice = adviceText,
+                    aiEnabled = aiState.aiEnabled,
+                    onSpeak = { speakAi(adviceText) },
+                    onMic = {
+                        try {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask S.D. AI Voice Assistant...")
+                            }
+                            voiceCommandLauncher.launch(intent)
+                        } catch (_: Exception) {
+                            speakAi(adviceText)
+                        }
+                    },
+                    onConfig = { showAiDialog = true }
+                )
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (val route = subRoute) {
                     ActiveRoute.Home -> {
                         when (bottomTab) {
                             0 -> OverviewHubScreen(
@@ -577,7 +743,23 @@ fun SDPhoneCleanerApp() {
                     ActiveRoute.Payment -> PaymentProtectionScreen(onBack = { subRoute = ActiveRoute.Home })
                 }
             }
+            }
         }
+    }
+
+    if (showAiDialog) {
+        AiOnboardingDialog(
+            context = context,
+            current = aiState,
+            onDismiss = { showAiDialog = false },
+            onTestVoice = { previewState -> speakAi(timeGreeting(previewState), previewState) },
+            onSave = { updated ->
+                aiState = updated
+                saveAiBrainState(context, updated)
+                showAiDialog = false
+                if (updated.aiEnabled) speakAi(timeGreeting(updated), updated)
+            }
+        )
     }
 
     if (showToolsEditor) {
@@ -1704,4 +1886,231 @@ private fun FilePreviewDialog(item: PhoneItem, onDismiss: () -> Unit) {
             }
         }
     }
+}
+
+private fun buildAndroidScreenAdvice(
+    subRoute: ActiveRoute,
+    bottomTab: Int,
+    itemCount: Int,
+    dupGroupCount: Int,
+    reclaimBytes: Long,
+    aiState: AiBrainState
+): String {
+    val lang = aiState.languageCode
+    val memNote = if (aiState.sessionCount > 0) " (${formatBytes(aiState.lifetimeFreedBytes)} freed history)" else ""
+    if (itemCount == 0 && subRoute == ActiveRoute.Home && bottomTab == 0) {
+        return when (lang) {
+            "bn" -> "আমি শুধু এই অ্যাপের স্ক্রিন দেখছি$memNote — শুরু করতে Optimise বা Smart Scan-এ ট্যাপ করুন।"
+            "hi" -> "मैं केवल ऐप स्क्रीन देख रहा हूँ$memNote — शुरू करने के लिए Optimise दबाएँ।"
+            else -> "AI Screen Copilot ready$memNote — tap Optimise or Smart Scan to inspect duplicates."
+        }
+    }
+    return when {
+        subRoute == ActiveRoute.Home && bottomTab == 2 -> when (lang) {
+            "bn" -> "$dupGroupCountটি ডুপ্লিকেট গ্রুপ পাওয়া গেছে (${formatBytes(reclaimBytes)})। আসল ফটো সুরক্ষিত রেখে বাড়তি কপি ডিলিট করুন।"
+            else -> "$dupGroupCount duplicate groups (${formatBytes(reclaimBytes)}). Keep best originals & delete extra copies with permission."
+        }
+        subRoute == ActiveRoute.Home && bottomTab == 1 || subRoute is ActiveRoute.Storage -> when (lang) {
+            "bn" -> "$itemCountটি ফাইল দেখা যাচ্ছে। যেকোনো ভিডিও, অডিও বা PDF-এ ট্যাপ করলে এখানেই চালু হবে।"
+            else -> "Inspecting $itemCount files. Tap any video, audio, or PDF to play/read before deleting."
+        }
+        subRoute == ActiveRoute.Battery -> when (lang) {
+            "bn" -> "ব্যাটারির আসল mAh ও বর্তমান হেলথ দেখা হচ্ছে।"
+            else -> "Comparing Original design mAh against live effective capacity."
+        }
+        else -> when (lang) {
+            "bn" -> "মোট $itemCountটি ফাইল ও $dupGroupCountটি ডুপ্লিকেট পাওয়া গেছে (${formatBytes(reclaimBytes)})।"
+            else -> "Analyzed $itemCount items • $dupGroupCount duplicate groups (${formatBytes(reclaimBytes)} reclaimable)."
+        }
+    }
+}
+
+@Composable
+private fun AiCopilotBanner(
+    advice: String,
+    aiEnabled: Boolean,
+    onSpeak: () -> Unit,
+    onMic: () -> Unit,
+    onConfig: () -> Unit
+) {
+    Surface(
+        color = Color(0xFF0A2D6E),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onConfig, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = "AI Brain", tint = Color(0xFF7DD3FC), modifier = Modifier.size(18.dp))
+            }
+            Text(
+                advice,
+                color = Color.White,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).clickable { onSpeak() }
+            )
+            if (aiEnabled) {
+                IconButton(onClick = onSpeak, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.VolumeUp, contentDescription = "Speak Guidance", tint = Color(0xFF38BDF8), modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = onMic, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Mic, contentDescription = "Voice Command", tint = Color.White, modifier = Modifier.size(19.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiOnboardingDialog(
+    context: Context,
+    current: AiBrainState,
+    onDismiss: () -> Unit,
+    onTestVoice: (AiBrainState) -> Unit,
+    onSave: (AiBrainState) -> Unit
+) {
+    var userName by remember { mutableStateOf(current.userName) }
+    var userEmail by remember { mutableStateOf(current.userEmail) }
+    var selectedLang by remember { mutableStateOf(current.languageCode) }
+    var selectedVoice by remember { mutableStateOf(current.voiceId) }
+    var aiOn by remember { mutableStateOf(current.aiEnabled) }
+
+    val deviceGoogleEmails = remember {
+        try {
+            AccountManager.get(context).accounts
+                .filter { it.type.contains("google", ignoreCase = true) || it.name.contains("@") }
+                .map { it.name }
+                .distinct()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    val googlePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val picked = res.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+        if (!picked.isNullOrBlank()) {
+            userEmail = picked
+            if (userName.isBlank()) userName = picked.substringBefore("@").replaceFirstChar { it.uppercase() }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = BrandBlue)
+                Spacer(Modifier.width(8.dp))
+                Text("AI Voice & Sign-In", fontWeight = FontWeight.ExtraBold, color = DeepBlue, fontSize = 17.sp)
+            }
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Sign in with your Google Account, choose any language & Male/Female voice. AI sees only screens inside this app and remembers past cleanups.",
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF475569)
+                )
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            val intent = if (Build.VERSION.SDK_INT >= 23) {
+                                AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), false, null, null, null, null)
+                            }
+                            googlePickerLauncher.launch(intent)
+                        } catch (_: Exception) {
+                            if (deviceGoogleEmails.isNotEmpty()) {
+                                userEmail = deviceGoogleEmails.first()
+                                if (userName.isBlank()) userName = userEmail.substringBefore("@")
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(if (userEmail.isBlank()) "G  Continue with Google Account" else "Signed in: $userEmail", fontWeight = FontWeight.Bold, color = DeepBlue)
+                }
+                OutlinedTextField(value = userName, onValueChange = { userName = it }, label = { Text("Display Name") }, singleLine = true)
+                Text("Language:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = DeepBlue)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AI_LANGUAGES.take(3).forEach { (code, lbl) ->
+                        FilterChip(selected = selectedLang == code, onClick = { selectedLang = code }, label = { Text(lbl.substringBefore(" "), fontSize = 11.sp) })
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AI_LANGUAGES.drop(3).forEach { (code, lbl) ->
+                        FilterChip(selected = selectedLang == code, onClick = { selectedLang = code }, label = { Text(lbl.substringBefore(" "), fontSize = 11.sp) })
+                    }
+                }
+                Text("Voice Persona (Male / Female):", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = DeepBlue)
+                AI_VOICE_PERSONAS.forEach { vp ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selectedVoice == vp.id) SoftBlue else Color(0xFFF8FAFC))
+                            .clickable { selectedVoice = vp.id }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = selectedVoice == vp.id, onClick = { selectedVoice = vp.id })
+                        Text(vp.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A))
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = aiOn, onCheckedChange = { aiOn = it })
+                    Spacer(Modifier.width(8.dp))
+                    Text("Enable AI Voice + Brain Memory", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onTestVoice(
+                            current.copy(
+                                userName = userName,
+                                userEmail = userEmail,
+                                languageCode = selectedLang,
+                                voiceId = selectedVoice,
+                                aiEnabled = true
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("🔊 Test Selected Voice & Greeting") }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        current.copy(
+                            signedIn = true,
+                            userName = userName.trim(),
+                            userEmail = userEmail.trim(),
+                            languageCode = selectedLang,
+                            voiceId = selectedVoice,
+                            aiEnabled = aiOn
+                        )
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
+            ) { Text("Save & Start") }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                onSave(current.copy(signedIn = true, aiEnabled = aiOn))
+            }) { Text("Skip / Guest") }
+        }
+    )
 }

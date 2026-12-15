@@ -1,9 +1,9 @@
 {
-  "version": "4.2.1",
-  "android_build": 11,
-  "android_version": "4.2.1",
-  "title": "S.D.PHONE CLEANER v4.2.1 — JARVIS Cyber-HUD & APK QR Code",
-  "notes": "Iron Man JARVIS Cyber-HUD orbital rings across Boost/Sidebar/Android Hero, scannable Direct APK QR Code on Windows 11, 1 GB RAM smooth mode & auto-update.",
+  "version": "4.3.0",
+  "android_build": 12,
+  "android_version": "4.3.0",
+  "title": "S.D.PHONE CLEANER v4.3.0 — AI Voice Guide & JARVIS HUD",
+  "notes": "Multilingual AI Voice Assistant, Google Sign-In, Male/Female Voices, Full-Canvas JARVIS Cyber-HUD, APK QR Code, Android 7+ 1 GB RAM support.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
   "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk"
 }
