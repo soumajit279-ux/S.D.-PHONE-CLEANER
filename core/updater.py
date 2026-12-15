@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import requests
 
-APP_VERSION = "4.3.4"
+APP_VERSION = "4.3.5"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
 
@@ -41,7 +41,7 @@ def check_windows_update(current_version: str = APP_VERSION, timeout: int = 6) -
         resp = requests.get(
             cache_bust,
             timeout=timeout,
-            headers={"User-Agent": "SD-PHONE-CLEANER", "Cache-Control": "no-cache"},
+            headers={"User-Agent": "SD-PHONE-CLEANER", "Cache-Control": "no-cache, no-store", "Pragma": "no-cache"},
         )
         if resp.status_code != 200:
             return None

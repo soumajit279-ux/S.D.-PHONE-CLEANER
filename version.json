@@ -1,9 +1,10 @@
 {
-  "version": "4.3.4",
-  "android_build": 16,
-  "android_version": "4.3.4",
-  "title": "S.D.PHONE CLEANER v4.3.4 — VIP Conversational AI, Back Gesture, Gallery Arrows & Fast Scan",
-  "notes": "Adds VIP conversational Q&A (live photo/video/battery counts, Bengali/English switching, clear scope limits), continuous Live Mic with localized speech recognition, fullscreen Left/Right photo arrows, semi-transparent AI banner, Android BackHandler gesture support, true Male/Female voice pitch, and 6-core parallel Windows scan.",
+  "version": "4.3.5",
+  "version_code": 14,
+  "android_build": 19,
+  "android_version": "4.3.5",
+  "title": "S.D.PHONE CLEANER v4.3.5 — Reliable Auto-Update, VIP AI & Full Deep-Blue UI",
+  "notes": "Fixes version/build mismatch so Android and Windows auto-updates detect every new version reliably with zero cache lag.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk"
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.5/SD_PHONE_CLEANER.apk"
 }

@@ -594,7 +594,7 @@ fun SDPhoneCleanerApp() {
     }
 
     LaunchedEffect(Unit) {
-        val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER)
+        val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         if (upd != null) {
             availableUpdate = upd
             showUpdateDialog = true
@@ -760,7 +760,7 @@ fun SDPhoneCleanerApp() {
                         IconButton(onClick = {
                             scope.launch {
                                 updateCheckMessage = "Checking for updates..."
-                                val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER)
+                                val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
                                 if (upd != null) {
                                     availableUpdate = upd
                                     updateCheckMessage = null

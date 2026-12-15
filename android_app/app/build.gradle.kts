@@ -22,8 +22,8 @@ android {
         applicationId = "com.sd.phonecleaner"
         minSdk = 24
         targetSdk = 35
-        versionCode = 13
-        versionName = "4.3.4"
+        versionCode = 14
+        versionName = "4.3.5"
         val ciBuild = (project.findProperty("ciBuildNumber") as String?)?.toIntOrNull() ?: 1
         buildConfigField("int", "CI_BUILD_NUMBER", "$ciBuild")
     }

@@ -919,28 +919,51 @@ suspend fun findAllDuplicates(context: Context, items: List<PhoneItem>): List<Du
         result.sortedByDescending { it.reclaimableBytes }
     }
 
-suspend fun checkLatestRelease(currentBuild: Int): UpdateInfo? = withContext(Dispatchers.IO) {
+private fun compareSemverStrings(remoteVer: String, localVer: String): Int {
+    val a = remoteVer.trim().removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+    val b = localVer.trim().removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+    val n = maxOf(a.size, b.size)
+    for (i in 0 until n) {
+        val av = a.getOrElse(i) { 0 }
+        val bv = b.getOrElse(i) { 0 }
+        if (av != bv) return av.compareTo(bv)
+    }
+    return 0
+}
+
+suspend fun checkLatestRelease(
+    currentBuild: Int,
+    currentVersion: String = "0.0.0",
+    currentVersionCode: Int = 0
+): UpdateInfo? = withContext(Dispatchers.IO) {
     // 1. Primary: Cache-busted version.json on raw.githubusercontent.com (zero REST API rate limit)
     try {
         val rawConn = (URL("$VERSION_JSON_RAW_URL?cb=${System.currentTimeMillis()}").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 5000
             readTimeout = 5000
-            setRequestProperty("Cache-Control", "no-cache")
+            useCaches = false
+            setRequestProperty("Cache-Control", "no-cache, no-store")
+            setRequestProperty("Pragma", "no-cache")
             setRequestProperty("User-Agent", "SD-PHONE-CLEANER")
         }
         if (rawConn.responseCode == 200) {
             val vJson = JSONObject(rawConn.inputStream.bufferedReader().use { it.readText() })
             val remoteBuild = vJson.optInt("android_build", 0)
+            val remoteVer = vJson.optString("android_version", vJson.optString("version", "")).trim()
+            val remoteCode = vJson.optInt("version_code", 0)
             val apkUrl = vJson.optString("apk_url", "")
-            if (remoteBuild > currentBuild && apkUrl.isNotBlank()) {
+            val hasNewVer = remoteVer.isNotBlank() && compareSemverStrings(remoteVer, currentVersion) > 0
+            val hasNewCode = remoteCode > 0 && currentVersionCode > 0 && remoteCode > currentVersionCode
+            val hasNewBuild = remoteBuild > currentBuild
+            if ((hasNewVer || hasNewCode || hasNewBuild) && apkUrl.isNotBlank()) {
                 return@withContext UpdateInfo(
-                    latestBuild = remoteBuild,
+                    latestBuild = maxOf(remoteBuild, currentBuild + 1),
                     title = vJson.optString("title", "S.D.PHONE CLEANER Update"),
                     downloadUrl = apkUrl
                 )
             }
-            if (remoteBuild in 1..currentBuild) {
+            if (!hasNewVer && !hasNewCode && remoteBuild in 1..currentBuild) {
                 return@withContext null
             }
         }

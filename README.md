@@ -7,17 +7,17 @@
 **Full Deep-Blue Phone Manager, Duplicate Finder, Built-In Media & Document Player, and AI Voice Guide for Android & Windows 11**
 
 ![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B%20%7C%20Windows%2011-0B57D0?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v4.3.4-0EA5E9?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v4.3.5-0EA5E9?style=flat-square)
 ![RAM](https://img.shields.io/badge/Optimized-1%20GB%2B%20RAM-0284C7?style=flat-square)
 ![Safety](https://img.shields.io/badge/Deletion-Permission%20Required-061A40?style=flat-square)
 
-[**Download Android APK (v4.3.4)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk) · [**Download Windows 11 Portable (.zip)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip) · [**All Releases & Old Versions**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases)
+[**Download Android APK (v4.3.5)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.5/SD_PHONE_CLEANER.apk) · [**Download Windows 11 Portable (.zip)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip) · [**All Releases & Old Versions**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases)
 
 </div>
 
 ---
 
-## Full Deep-Blue Balanced Phone Manager Layout (`v4.3.4`)
+## Full Deep-Blue Balanced Phone Manager Layout (`v4.3.5`)
 
 <div align="center">
   <img src="docs/screenshots/sd_v432_blue_overview.png" alt="S.D.PHONE CLEANER v4.3.2 Full Deep-Blue Balanced Layout" width="960" />
@@ -26,7 +26,7 @@
 **S.D.PHONE CLEANER** inspects storage, duplicates, media, battery capacity, and security locally with an explicit permission gate before any deletion. Both the Android app and Windows 11 desktop client share the same full deep cyber-blue background with frosted white cards and balanced top-to-bottom spacing.
 
 ### Where Every Feature Runs
-- **Android APK (`v4.3.4`):** Includes the full 16+ utility Phone Manager dashboard (**Storage Cleanup, Photo Cleanup, Video Cleanup, App Data Cleanup, Deep Cleanup, Data Usage, Battery Design vs Effective mAh, Theft Protection Alarm, Trinity / SD Engine, Payment Protection, App Lock, Privacy Safe, App Permissions, Emergency SOS, Medical Info, Install Sources, Recover System Apps, App Cloner, Multiple Users, Kids Space, All Apps**), Social Media cleaners (**WhatsApp, Messenger, Instagram, Facebook**), embedded Video/Audio/PDF viewer with **◀ / ▶ gallery navigation arrows**, proper **Android Back-gesture stack navigation** (`BackHandler`), Google Sign-In, time-of-day voice greetings, **translucent glass AI Copilot bar**, continuous hands-free **🎙️ Live Mic** with localized speech recognition (`bn-IN`, `en-IN`, `hi-IN`), and 1-tap **🔊 / 🔇 Mute** toggle.
+- **Android APK (`v4.3.5`):** Includes the full 16+ utility Phone Manager dashboard (**Storage Cleanup, Photo Cleanup, Video Cleanup, App Data Cleanup, Deep Cleanup, Data Usage, Battery Design vs Effective mAh, Theft Protection Alarm, Trinity / SD Engine, Payment Protection, App Lock, Privacy Safe, App Permissions, Emergency SOS, Medical Info, Install Sources, Recover System Apps, App Cloner, Multiple Users, Kids Space, All Apps**), Social Media cleaners (**WhatsApp, Messenger, Instagram, Facebook**), embedded Video/Audio/PDF viewer with **◀ / ▶ gallery navigation arrows**, proper **Android Back-gesture stack navigation** (`BackHandler`), Google Sign-In, time-of-day voice greetings, **translucent glass AI Copilot bar**, continuous hands-free **🎙️ Live Mic** with localized speech recognition (`bn-IN`, `en-IN`, `hi-IN`), and 1-tap **🔊 / 🔇 Mute** toggle.
 - **Windows 11 Portable (`Launch_SD_Phone_Cleaner.bat`):** Full deep-blue Desktop Dashboard, fast 6-core parallel SHA-256 & `dHash` folder/USB scanning, Duplicate Photo & File detection, Social Media filter, Video/Audio/Text preview player with **◀ Prev / Next ▶ gallery buttons**, **🤖 AI Voice** setup (*Google Quick Sign-In, multi-language, Male/Female voice selection via Windows SAPI + SSML pitch, Windows Mic Settings shortcut*), **Ask AI...** quick Q&A input + **`🎙️ Live Mic`** continuous toggle + **`🔊 Sound / 🔇 Muted`** 1-tap toggle, **`🔊 Guide Me`**, Direct Android APK QR Code + Local Wi-Fi companion portal, and GitHub auto-updater. *(Note: Mobile-only controls such as Emergency SOS, App Cloner, and Wi-Fi companion views remain native to the Android APK.)*
 
 ---
@@ -35,7 +35,7 @@
 
 <div align="center">
   <img src="docs/screenshots/android_apk_qr.png" alt="Scan QR Code to Download S.D.PHONE CLEANER APK" width="190" /><br/>
-  <sub>Point your phone camera at this QR code to download <code>SD_PHONE_CLEANER.apk</code> (v4.3.4).</sub>
+  <sub>Point your phone camera at this QR code to download <code>SD_PHONE_CLEANER.apk</code> (v4.3.5).</sub>
 </div>
 
 ---
@@ -86,8 +86,8 @@
 
 ## Installation & Updates
 
-### Android (`v4.3.4`)
-1. Scan the QR code above or download [**SD_PHONE_CLEANER.apk**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk). Older builds are archived separately under [**Releases**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases).
+### Android (`v4.3.5`)
+1. Scan the QR code above or download [**SD_PHONE_CLEANER.apk**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.5/SD_PHONE_CLEANER.apk). Older builds are archived separately under [**Releases**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases).
 2. *(Note: On Android, APKs installed outside Google Play Store trigger a one-time system/Play Protect security check during installation; all permissions in this app use standard scoped APIs.)*
 3. All APK builds from `v4.1.0` onward share the same signing certificate (`sd_release.p12`), so future updates install smoothly in-place.
 
