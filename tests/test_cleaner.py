@@ -70,8 +70,8 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.1.0"), _parse_semver("3.0.0"))
-        self.assertEqual(APP_VERSION, "4.1.0")
+        self.assertGreater(_parse_semver("4.2.0"), _parse_semver("3.0.0"))
+        self.assertEqual(APP_VERSION, "4.2.0")
 
     def test_mandatory_permission_gate_blocks_unconfirmed_delete(self) -> None:
         target = self.engine.create_folder_target(self.demo_root, name="Test Phone")

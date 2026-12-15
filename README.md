@@ -2,17 +2,17 @@
 
 <img src="assets/sd_phone_cleaner.png" alt="S.D.PHONE CLEANER 3D Tech Logo" width="128" />
 
-# S.D.PHONE CLEANER (v4.1.0)
+# S.D.PHONE CLEANER (v4.2.0)
 
-**3D Live-Tech Storage Analyzer, Media Player, True Battery mAh Inspector & Security Suite for Android 7+ (1 GB RAM Ready) & Windows 11**
+**Floating 3D Parallax Live UI, Media Player, True Battery mAh Inspector & Security Suite for Android 7+ (1 GB RAM / Oppo A3s Smooth) & Windows 11**
 
 ![Platform](https://img.shields.io/badge/Platform-Android%207%2B%20%7C%20Windows%2011-1A73E8?style=for-the-badge)
-![Version](https://img.shields.io/badge/Version-v4.1.0-0EA5E9?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-v4.2.0-0EA5E9?style=for-the-badge)
 ![LowRAM](https://img.shields.io/badge/RAM%20Ready-1%20GB%20%2F%20Oppo%20A3s%20Smooth-0284C7?style=for-the-badge)
 ![Privacy](https://img.shields.io/badge/Processing-100%25%20On--Device-10B981?style=for-the-badge)
 ![Safety](https://img.shields.io/badge/Deletion-Explicit%20Permission%20Gate-0B57D0?style=for-the-badge)
 
-[**Download Android APK (v4.1.0)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk) • [**Download Windows 11 Portable (.zip)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip) • [**View Releases**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/tag/v1.0)
+[**Download Android APK (v4.2.0)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk) • [**Download Windows 11 Portable (.zip)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip) • [**View Releases**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/tag/v1.0)
 
 </div>
 
@@ -24,7 +24,7 @@ Most cleaner apps freeze on budget phones, show plain static boxes, hide real ba
 
 | Benefit | What It Gives You |
 | --- | --- |
-| 🌊 **Live Cyber-Aurora UI & 3D Tech Icon** | Animated glowing blue & cyan aurora waves behind pastel-tiled cards, floating status badges, and an orbital health score meter—visually distinct, energetic, and ultra-clean. |
+| 🌊 **Floating 3D Parallax Tech UI & Cyber-Aurora** | Drifting, gently rotating 3D tech capsules (Shields, Bolts, Memory Chips, Rockets) over glowing blue-cyan aurora waves with pastel icon tiles and floating badges—energetic, futuristic, and unique. |
 | 📱 **1 GB RAM & Oppo A3s Smooth Optimization** | Automatically detects low-memory devices (`isLowRamDevice` / `< 2 GB RAM`), uses `RGB_565` low-footprint thumbnails, immediately recycles bitmaps, and adapts frame pacing so even Android 7+/8.1 budget phones run smoothly without lag. |
 | 🎬 **Play & Read Before Deleting** | Embedded **Video Player (`VideoView` / `QMediaPlayer`)**, **Audio Player with seekbar**, native **PDF Page Viewer (`PdfRenderer`)**, and **Text Document Reader**—watch videos, listen to voice clips, and inspect documents before deleting. |
 | 🔋 **True Battery Capacity (`mAh` Original vs Effective)** | Compares **Original Design Capacity (e.g. `5000 mAh`)** vs **Current Effective Capacity (e.g. `3820 mAh` • `76%`)** alongside live usable charge, voltage, temperature, current (`mA`), and cycle count. |

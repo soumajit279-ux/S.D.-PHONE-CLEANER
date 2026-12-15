@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -105,78 +106,123 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
         label = "phase"
     )
 
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
+    Box(modifier = modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
 
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFFD9E8FF), Color(0xFFF3F8FF), Color(0xFFE0F2FE), Color(0xFFF8FAFF))
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFD9E8FF), Color(0xFFF3F8FF), Color(0xFFE0F2FE), Color(0xFFF8FAFF))
+                )
             )
-        )
 
-        if (!lowRam) {
-            val step = 64f
-            var gx = step * 0.5f
-            while (gx < w) {
-                var gy = step * 0.5f
-                while (gy < h) {
-                    drawCircle(
-                        color = BrandBlue.copy(alpha = 0.055f),
-                        radius = 2.0f,
-                        center = Offset(gx, gy)
-                    )
-                    gy += step
+            if (!lowRam) {
+                val step = 64f
+                var gx = step * 0.5f
+                while (gx < w) {
+                    var gy = step * 0.5f
+                    while (gy < h) {
+                        drawCircle(
+                            color = BrandBlue.copy(alpha = 0.055f),
+                            radius = 2.0f,
+                            center = Offset(gx, gy)
+                        )
+                        gy += step
+                    }
+                    gx += step
                 }
-                gx += step
             }
+
+            val waveCount = if (lowRam) 2 else 3
+            val waveConfigs = listOf(
+                Triple(h * 0.19f, 48f, BrandBlue.copy(alpha = 0.14f)),
+                Triple(h * 0.50f, 40f, CyanGlow.copy(alpha = 0.12f)),
+                Triple(h * 0.80f, 34f, SkyBlue.copy(alpha = 0.10f))
+            )
+            for (idx in 0 until waveCount) {
+                val (baseY, amp, tint) = waveConfigs[idx]
+                val dir = if (idx % 2 == 0) 1f else -1f
+                wavePath.reset()
+                wavePath.moveTo(0f, baseY)
+                var x = 0f
+                val stepPx = if (lowRam) 48f else 28f
+                while (x <= w + stepPx) {
+                    val y = baseY + amp * sin((x / w) * 2.4f * PI.toFloat() + phase * dir + idx)
+                    wavePath.lineTo(x, y)
+                    x += stepPx
+                }
+                wavePath.lineTo(w, h)
+                wavePath.lineTo(0f, h)
+                wavePath.close()
+                drawPath(wavePath, color = tint)
+            }
+
+            val orb1 = Offset(w * (0.18f + 0.14f * cos(phase)), h * (0.14f + 0.07f * sin(phase)))
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(BrandBlue.copy(alpha = 0.28f), Color.Transparent),
+                    center = orb1,
+                    radius = w * 0.60f
+                ),
+                radius = w * 0.60f,
+                center = orb1
+            )
+
+            val orb2 = Offset(w * (0.86f + 0.11f * sin(phase * 1.25f)), h * (0.45f + 0.08f * cos(phase)))
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(CyanGlow.copy(alpha = 0.24f), Color.Transparent),
+                    center = orb2,
+                    radius = w * 0.54f
+                ),
+                radius = w * 0.54f,
+                center = orb2
+            )
         }
 
-        val waveCount = if (lowRam) 2 else 3
-        val waveConfigs = listOf(
-            Triple(h * 0.19f, 48f, BrandBlue.copy(alpha = 0.14f)),
-            Triple(h * 0.50f, 40f, CyanGlow.copy(alpha = 0.12f)),
-            Triple(h * 0.80f, 34f, SkyBlue.copy(alpha = 0.10f))
+        // Zomato-inspired 3D parallax floating tech capsules (Shields, Bolts, Chips, Rockets)
+        val floatIcons = listOf(
+            Triple(Icons.Rounded.Security, 0.10f, 0.14f),
+            Triple(Icons.Rounded.Bolt, 0.85f, 0.18f),
+            Triple(Icons.Rounded.Memory, 0.20f, 0.44f),
+            Triple(Icons.Rounded.RocketLaunch, 0.88f, 0.56f),
+            Triple(Icons.Rounded.BatteryChargingFull, 0.12f, 0.78f),
+            Triple(Icons.Rounded.CleaningServices, 0.80f, 0.84f)
         )
-        for (idx in 0 until waveCount) {
-            val (baseY, amp, tint) = waveConfigs[idx]
-            val dir = if (idx % 2 == 0) 1f else -1f
-            wavePath.reset()
-            wavePath.moveTo(0f, baseY)
-            var x = 0f
-            val stepPx = if (lowRam) 48f else 28f
-            while (x <= w + stepPx) {
-                val y = baseY + amp * sin((x / w) * 2.4f * PI.toFloat() + phase * dir + idx)
-                wavePath.lineTo(x, y)
-                x += stepPx
+        val visibleCount = if (lowRam) 3 else floatIcons.size
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val bw = constraints.maxWidth.toFloat()
+            val bh = constraints.maxHeight.toFloat()
+            for (idx in 0 until visibleCount) {
+                val (ico, fx, fy) = floatIcons[idx]
+                val driftX = 18f * cos(phase + idx * 1.1f)
+                val driftY = 24f * sin(phase * 1.3f + idx * 0.9f)
+                val tilt = 12f * sin(phase + idx)
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.65f),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .graphicsLayer {
+                            translationX = bw * fx - 22f + driftX
+                            translationY = bh * fy - 22f + driftY
+                            rotationZ = tilt
+                        }
+                        .border(1.2.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+                ) {
+                    Box(
+                        modifier = Modifier.background(
+                            Brush.linearGradient(listOf(BrandBlue.copy(alpha = 0.18f), SkyBlue.copy(alpha = 0.08f)))
+                        ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(ico, contentDescription = null, tint = BrandBlue.copy(alpha = 0.75f), modifier = Modifier.size(22.dp))
+                    }
+                }
             }
-            wavePath.lineTo(w, h)
-            wavePath.lineTo(0f, h)
-            wavePath.close()
-            drawPath(wavePath, color = tint)
         }
-
-        val orb1 = Offset(w * (0.18f + 0.14f * cos(phase)), h * (0.14f + 0.07f * sin(phase)))
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(BrandBlue.copy(alpha = 0.28f), Color.Transparent),
-                center = orb1,
-                radius = w * 0.60f
-            ),
-            radius = w * 0.60f,
-            center = orb1
-        )
-
-        val orb2 = Offset(w * (0.86f + 0.11f * sin(phase * 1.25f)), h * (0.45f + 0.08f * cos(phase)))
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(CyanGlow.copy(alpha = 0.24f), Color.Transparent),
-                center = orb2,
-                radius = w * 0.54f
-            ),
-            radius = w * 0.54f,
-            center = orb2
-        )
     }
 }
 
@@ -756,9 +802,32 @@ private fun OverviewHubScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Brush.linearGradient(listOf(Color(0xFF0A429E), DeepBlue, BrandBlue, SkyBlue)))
-                    .padding(18.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                // Floating 3D tech glow capsules inside Hero Banner
+                val floatOffset = (radarSpin.value / 360f) * 2f * PI.toFloat()
+                listOf(
+                    Triple(Icons.Rounded.Security, 0.78f, 0.16f),
+                    Triple(Icons.Rounded.Bolt, 0.90f, 0.48f),
+                    Triple(Icons.Rounded.RocketLaunch, 0.66f, 0.72f)
+                ).forEachIndexed { i, (ic, rx, ry) ->
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .graphicsLayer {
+                                translationX = 760f * rx + 14f * cos(floatOffset + i)
+                                translationY = 340f * ry + 12f * sin(floatOffset * 1.4f + i)
+                                rotationZ = 14f * sin(floatOffset + i)
+                            }
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(ic, contentDescription = null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(18.dp))
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Box(modifier = Modifier.size(106.dp), contentAlignment = Alignment.Center) {
                             Canvas(modifier = Modifier.fillMaxSize()) {

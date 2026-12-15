@@ -182,6 +182,26 @@ class LiveAuroraHero(QFrame):
             wave.closeSubpath()
             p.fillPath(wave, QColor(255, 255, 255, alpha))
 
+        # Floating 3D-shaded Tech Bubble Badges drifting across the Cyber-Aurora Hero
+        badges = [
+            ("🛡️", 0.56, 0.25),
+            ("⚡", 0.65, 0.68),
+            ("🚀", 0.73, 0.28),
+            ("🔋", 0.80, 0.70),
+            ("✨", 0.87, 0.26),
+        ]
+        for idx, (glyph, fx, fy) in enumerate(badges):
+            bx = int(r.width() * fx + 12 * math.cos(self._phase + idx * 1.1))
+            by = int(r.height() * fy + 10 * math.sin(self._phase * 1.3 + idx * 0.9))
+            p.setBrush(QColor(255, 255, 255, 42))
+            p.setPen(QPen(QColor(255, 255, 255, 95), 1.4))
+            p.drawEllipse(bx - 16, by - 16, 32, 32)
+            p.setPen(QColor("#FFFFFF"))
+            bf = p.font()
+            bf.setPointSize(11)
+            p.setFont(bf)
+            p.drawText(bx - 16, by - 15, 32, 30, Qt.AlignmentFlag.AlignCenter, glyph)
+
         # Orbital Health Ring on left spacer
         cx = 20 + 42
         cy = r.height() // 2
