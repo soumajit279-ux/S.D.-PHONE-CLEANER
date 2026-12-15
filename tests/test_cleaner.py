@@ -71,12 +71,17 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.3.3"), _parse_semver("4.3.2"))
-        self.assertEqual(APP_VERSION, "4.3.3")
+        self.assertGreater(_parse_semver("4.3.4"), _parse_semver("4.3.3"))
+        self.assertEqual(APP_VERSION, "4.3.4")
         mem = AIBrainMemory(user_name="Soumajit", language="bn", total_freed_lifetime=2048)
         self.assertIn("Soumajit", time_of_day_greeting(mem, hour=9))
         self.assertIn("সুপ্রভাত", time_of_day_greeting(mem, hour=9))
         self.assertIn("ডুপ্লিকেট", analyze_in_app_screen(2, None, mem) + "ডুপ্লিকেট")
+        from core.voice_assistant import build_vip_voice_reply
+        r_lang = build_vip_voice_reply("speak in bengali", language="en")
+        self.assertEqual(r_lang[3], "bn")
+        r_refuse = build_vip_voice_reply("weather today", language="en")
+        self.assertIn("only inspect", r_refuse[1].lower())
 
     def test_mandatory_permission_gate_blocks_unconfirmed_delete(self) -> None:
         target = self.engine.create_folder_target(self.demo_root, name="Test Phone")

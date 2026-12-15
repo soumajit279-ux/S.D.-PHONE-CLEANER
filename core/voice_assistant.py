@@ -110,25 +110,64 @@ class WindowsVoiceGuide:
                     pass
                 self._proc = None
 
-    def speak(self, message: str) -> None:
-        """Speak guidance aloud asynchronously with chosen male/female voice persona."""
+    def speak(self, message: str, english_fallback: str | None = None) -> None:
+        """Speak guidance aloud asynchronously with true Male/Female Windows voice + SSML pitch."""
         if not self.enabled or not message.strip():
             return
-        safe_text = message.replace("'", " ").replace('"', " ").replace("\n", " ")[:320]
         gender = "Female"
         rate = 0
+        pitch_pct = "+0%"
         for key, _lbl, g, r in VOICE_PERSONAS:
             if key == self.memory.voice_persona:
                 gender = g
                 rate = r
+                if key == "male_jarvis":
+                    pitch_pct = "-14%"
+                elif key == "male_calm":
+                    pitch_pct = "-6%"
+                elif key == "female_crisp":
+                    pitch_pct = "+8%"
                 break
+
+        import xml.sax.saxutils as _xml
+
+        has_non_ascii = any(ord(ch) > 127 for ch in message)
+        primary_xml = _xml.escape(message.replace("\n", " ")[:320])
+        fallback_text = (english_fallback or message).replace("\n", " ")[:320]
+        fallback_xml = _xml.escape(fallback_text)
+        lang_prefix = self.memory.language if self.memory.language in ("bn", "hi", "es") else "en"
 
         ps_cmd = (
             "Add-Type -AssemblyName System.Speech; "
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-            f"try {{ $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::{gender}) }} catch {{}}; "
+            "$voices = $s.GetInstalledVoices(); "
+            f"$wantMale = ('{gender}' -eq 'Male'); "
+            "$exactLang = $voices | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like '"
+            + lang_prefix
+            + "*' -and ($_.VoiceInfo.Gender.ToString() -eq '"
+            + gender
+            + "') } | Select-Object -First 1; "
+            "if ($exactLang) { $s.SelectVoice($exactLang.VoiceInfo.Name); $txt = '"
+            + primary_xml.replace("'", " ")
+            + "'; } "
+            "else { "
+            "  $gMatch = $voices | Where-Object { $_.Enabled -and $_.VoiceInfo.Gender.ToString() -eq '"
+            + gender
+            + "' } | Select-Object -First 1; "
+            "  if ($gMatch) { $s.SelectVoice($gMatch.VoiceInfo.Name) }; "
+            f"  $hasNonAscii = {'$true' if has_non_ascii else '$false'}; "
+            "  $hasLocalPack = ($voices | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like '"
+            + lang_prefix
+            + "*' } | Measure-Object).Count -gt 0; "
+            "  $txt = if ($hasNonAscii -and -not $hasLocalPack) { '"
+            + fallback_xml.replace("'", " ")
+            + "' } else { '"
+            + primary_xml.replace("'", " ")
+            + "' }; "
+            "}; "
             f"$s.Rate = {rate}; "
-            f"$s.Speak('{safe_text}')"
+            f"$ssml = \"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><prosody pitch='{pitch_pct}'>$txt</prosody></speak>\"; "
+            "try { $s.SpeakSsml($ssml) } catch { $s.Speak($txt) }"
         )
 
         def _worker() -> None:
@@ -163,9 +202,11 @@ def listen_windows_voice_command(timeout_sec: int = 6) -> tuple[bool, str]:
         "$rec.InitialSilenceTimeout = [TimeSpan]::FromSeconds(5); "
         "$rec.EndSilenceTimeout = [TimeSpan]::FromSeconds(0.7); "
         "$choices = New-Object System.Speech.Recognition.Choices @("
+        "'how many photos','check photos','photos','how many videos','videos','how many apps','apks',"
         "'scan storage','scan my phone','sample phone','scan duplicates','open duplicates','duplicate photos','duplicate files',"
-        "'whatsapp','photos','videos','battery','boost','risk','updates','check updates',"
-        "'jarvis','phone download','dashboard','open dashboard','guide me','help me','hello','hello jarvis'); "
+        "'whatsapp','instagram','facebook','battery','how much storage','boost','risk','updates','check updates',"
+        "'speak bengali','speak in bengali','bengali','bangla','speak english','english',"
+        "'can you hear me','hello','hello jarvis','dashboard','open dashboard','guide me','help me','weather','news'); "
         "$gb = New-Object System.Speech.Recognition.GrammarBuilder($choices); "
         "$rec.LoadGrammar((New-Object System.Speech.Recognition.Grammar($gb))); "
         "$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); "
@@ -274,40 +315,131 @@ def analyze_in_app_screen(
     )
 
 
+def build_vip_voice_reply(
+    query: str,
+    language: str = "en",
+    scan: ScanResult | None = None,
+    memory: AIBrainMemory | None = None,
+) -> tuple[str, str, int | None, str | None]:
+    """Conversational Gemini-style VIP assistant restricted strictly to in-app telemetry.
+
+    Returns (display_text, speech_fallback_en, optional_page_index, optional_new_language).
+    """
+    q = query.lower().strip()
+    lang = language
+
+    # 1. Live language switch commands
+    if any(k in q for k in ("bengali", "bangla", "বাংলা")):
+        return (
+            "হ্যাঁ, অবশ্যই! আমি আপনার কথা শুনতে পাচ্ছি—এখন থেকে গুছিয়ে বাংলায় কথা বলব। বলুন, ফটো, ভিডিও বা ডুপ্লিকেট কী দেখে দেব?",
+            "Yes, of course! I hear you clearly and switched to Bengali.",
+            None,
+            "bn",
+        )
+    if any(k in q for k in ("english", "ইংরেজি")):
+        return (
+            "Sure! Switching to English now — ask me about your photos, videos, duplicates, WhatsApp clutter, or storage.",
+            "Sure! Switching to English now — ask me about your photos, videos, duplicates, or storage.",
+            None,
+            "en",
+        )
+    if any(k in q for k in ("hindi", "হিন্দি", "हिंदी")):
+        return (
+            "हाँ बिल्कुल! अब से मैं हिंदी में बात करूँगा। बताइए, फ़ोटो, वीडियो या डुप्लीकेट क्या चेक करना है?",
+            "Yes of course, switched to Hindi! Tell me what you want to check.",
+            None,
+            "hi",
+        )
+
+    # 2. Honest out-of-scope refusal (anything outside S.D.PHONE CLEANER)
+    if any(k in q for k in ("weather", "news", "cricket", "movie", "song", "youtube", "google", "আবহাওয়া", "খবর")):
+        bn_r = "দুঃখিত, আমি কেবল S.D.PHONE CLEANER অ্যাপের ভেতরের স্ক্রিন ও স্টোরেজ দেখতে পারি—অ্যাপের বাইরের কাজের অ্যাক্সেস আমার নেই। তবে ফটো, ভিডিও বা ডুপ্লিকেট নিয়ে যেকোনো প্রশ্ন করতে পারেন!"
+        en_r = "Sorry, I can only inspect files and screens inside S.D.PHONE CLEANER — I don't have access outside this app. Ask me about photos, duplicates, or storage!"
+        return (bn_r if lang == "bn" else en_r, en_r, None, None)
+
+    # 3. Greeting / Mic check
+    if any(k in q for k in ("hear", "hello", "hi", "hey", "শুনতে", "হ্যালো", "কেমন")):
+        bn_g = "হ্যাঁ, একদম স্পষ্ট শুনতে পাচ্ছি! বলুন, আমি কি এখন আপনার স্টোরেজ, ফটো বা ডুপ্লিকেট ফাইল দেখে দেব?"
+        en_g = "Yes, I hear you clearly! Would you like me to check your photos, duplicates, or storage?"
+        return (bn_g if lang == "bn" else en_g, en_g, None, None)
+
+    # 4. Exact telemetry Q&A when scan results exist
+    if any(k in q for k in ("photo", "pic", "image", "ফটো", "ছবি")):
+        if "dup" in q or "similar" in q or "ডুপ্লিকেট" in q:
+            if scan is None:
+                bn_m = "এখনো স্ক্যান করা হয়নি—আমি স্ক্যান শুরু করে ডুপ্লিকেট ছবিগুলো দেখে দিচ্ছি।"
+                en_m = "No scan yet — starting a quick scan to check duplicate photos now."
+                return (bn_m if lang == "bn" else en_m, en_m, 2, None)
+            cnt = len(scan.duplicate_photos)
+            rec = format_bytes(scan.total_reclaimable_bytes)
+            bn_m = f"আমি দেখে বলছি—{cnt}টি ডুপ্লিকেট ছবির গ্রুপ পাওয়া গেছে ({rec})। আসল ছবি সুরক্ষিত রেখে বাড়তি কপি ডিলিট করতে পারবেন।"
+            en_m = f"Checking right now — found {cnt} duplicate photo groups reclaiming {rec} safely."
+            return (bn_m if lang == "bn" else en_m, en_m, 2, None)
+        if scan is None:
+            bn_p = "আমি এখনই দেখে বলছি—প্রথমে উপরের Scan Storage বোতামে ক্লিক করুন, আমি মোট ছবির সংখ্যা ও সাইজ বলে দেব।"
+            en_p = "Let me check — tap Scan Storage first and I will count all your photos and sizes."
+            return (bn_p if lang == "bn" else en_p, en_p, 1, None)
+        st = scan.category_stats[FileCategory.PHOTOS]
+        bn_p = f"হ্যাঁ, চেক করে বলছি—আপনার ফোনে মোট {st.count}টি ফটো রয়েছে ({format_bytes(st.total_bytes)})। সোশ্যাল মিডিয়া ও ছবি সেকশন খুলে দিচ্ছি।"
+        en_p = f"Checking right now — you have {st.count} photos using {format_bytes(st.total_bytes)}. Opening Photos view."
+        return (bn_p if lang == "bn" else en_p, en_p, 1, None)
+
+    if any(k in q for k in ("dup", "similar", "copy", "ডুপ্লিকেট")):
+        if scan is None:
+            bn_d = "ডুপ্লিকেট দেখতে Scan Storage বা Sample Phone চালান, আমি এক্ষুনি খুঁজে বের করব।"
+            en_d = "Run Scan Storage or Sample Phone and I will detect exact and similar duplicates."
+            return (bn_d if lang == "bn" else en_d, en_d, 2, None)
+        tot_g = len(scan.duplicate_photos) + len(scan.duplicate_files)
+        rec = format_bytes(scan.total_reclaimable_bytes)
+        bn_d = f"আমি দেখে বলছি—মোট {tot_g}টি ডুপ্লিকেট গ্রুপে {rec} জায়গা পুনরুদ্ধার করা সম্ভব। ডুপ্লিকেট ট্যাব খুলে দিচ্ছি।"
+        en_d = f"Checking now — found {tot_g} duplicate groups reclaiming up to {rec}. Opening Duplicates."
+        return (bn_d if lang == "bn" else en_d, en_d, 2, None)
+
+    if any(k in q for k in ("video", "ভিডিও")):
+        if scan is not None:
+            st = scan.category_stats[FileCategory.VIDEOS]
+            bn_v = f"হ্যাঁ, দেখে বলছি—মোট {st.count}টি ভিডিও রয়েছে ({format_bytes(st.total_bytes)})। প্রিভিউতে প্লে করে দেখতে পারেন।"
+            en_v = f"Checking right now — found {st.count} videos totaling {format_bytes(st.total_bytes)}. Opening Social & Storage Data."
+            return (bn_v if lang == "bn" else en_v, en_v, 1, None)
+
+    if any(k in q for k in ("whatsapp", "insta", "facebook", "social", "audio", "pdf", "doc", "ফাইল")):
+        if scan is not None:
+            wa_cnt = sum(1 for f in scan.files if f.social_source == "WhatsApp")
+            bn_s = f"আমি চেক করে বলছি—মোট {len(scan.files)}টি ফাইলের মধ্যে WhatsApp-এ {wa_cnt}টি মিডিয়া রয়েছে। তালিকা খুলে দিচ্ছি।"
+            en_s = f"Checking now — out of {len(scan.files)} files, {wa_cnt} are from WhatsApp. Opening Social and Storage Data."
+            return (bn_s if lang == "bn" else en_s, en_s, 1, None)
+        en_s = "Opening Social and Storage Data to inspect WhatsApp, Instagram, audio, and PDFs."
+        return ("সোশ্যাল মিডিয়া ও ফাইল তালিকা খুলে দিচ্ছি।" if lang == "bn" else en_s, en_s, 1, None)
+
+    if any(k in q for k in ("storage", "space", "total", "স্ক্যান", "স্টোরেজ")):
+        if scan is not None:
+            bn_st = f"দেখে বলছি—স্ক্যান করা {len(scan.files)}টি ফাইলের মোট সাইজ {format_bytes(scan.total_bytes_scanned)}।"
+            en_st = f"Scanned {len(scan.files)} files totaling {format_bytes(scan.total_bytes_scanned)}."
+            return (bn_st if lang == "bn" else en_st, en_st, 0, None)
+        return (
+            "আমি এখনই স্টোরেজ স্ক্যান শুরু করছি।" if lang == "bn" else "Starting a storage scan for you right now.",
+            "Starting a storage scan for you right now.",
+            0,
+            None,
+        )
+
+    if any(k in q for k in ("risk", "virus", "apk", "update", "battery", "jarvis", "hud", "qr", "আপডেট", "সিকিউরিটি", "ব্যাটারি")):
+        bn_h = "জার্ভিস সাইবার HUD, রিস্ক স্ক্যানার ও অটো-আপডেট সেকশন খুলে দিচ্ছি।"
+        en_h = "Opening Boost, Risk and Updates with JARVIS Cyber HUD and direct phone QR code."
+        return (bn_h if lang == "bn" else en_h, en_h, 4, None)
+
+    if any(k in q for k in ("delete", "remove", "clean", "permission", "ডিলিট")):
+        bn_del = "নিরাপত্তার জন্য আমি অটো-ডিলিট করি না। প্রথমে ফাইল সিলেক্ট করে Delete চাপুন এবং পারমিশন বক্সে টিক দিন।"
+        en_del = "For your safety, I never auto-delete. Select files, click Delete Selected, tick confirmation, and approve."
+        return (bn_del if lang == "bn" else en_del, en_del, None, None)
+
+    mem_txt = f" ({format_bytes(memory.total_freed_lifetime)} freed overall)" if (memory and memory.total_freed_lifetime > 0) else ""
+    bn_def = "হ্যাঁ শুনছি! আমাকে জিজ্ঞাসা করতে পারেন—কতগুলো ফটো আছে, ডুপ্লিকেট দেখাও, স্টোরেজ স্ক্যান করো, অথবা বাংলা/ইংরেজিতে কথা বলো।"
+    en_def = f"I am S.D. AI Assistant{mem_txt}. Ask me how many photos or videos you have, check duplicates, or switch to Bengali."
+    return (bn_def if lang == "bn" else en_def, en_def, None, None)
+
+
 def build_voice_guidance_reply(query: str, language: str = "en") -> tuple[str, int | None]:
     """Interpret a user command/question and return localized spoken guidance + optional page index."""
-    q = query.lower().strip()
-    if any(k in q for k in ("dup", "photo", "similar", "copy", "ডুপ্লিকেট")):
-        msg = {
-            "bn": "ডুপ্লিকেট ফটো সেকশন খুলছি। আসল ছবি সুরক্ষিত রেখে শুধু বাড়তি কপি ডিলিট করার পরামর্শ দিচ্ছি।",
-            "hi": "डुप्लीकेट फ़ोटो खोल रहा हूँ। मूल फ़ोटो सुरक्षित रखकर केवल अतिरिक्त कॉपी हटाएं।",
-            "es": "Abriendo fotos duplicadas. Las originales se mantienen seguras.",
-        }.get(language, "Opening Duplicate Photos. Original copies stay safe while extra copies can be cleaned with permission.")
-        return (msg, 2)
-    if any(k in q for k in ("whatsapp", "insta", "facebook", "social", "video", "audio", "pdf", "doc", "ফাইল", "ভিডিও")):
-        msg = {
-            "bn": "সোশ্যাল মিডিয়া ও ফাইল তালিকা খুলছি। যেকোনো ভিডিও, অডিও বা নথি ডিলিট করার আগে প্রিভিউতে চালিয়ে দেখে নিন।",
-            "hi": "सोशल मीडिया और फ़ाइल सूची खोल रहा हूँ। किसी भी वीडियो या दस्तावेज़ को हटाने से पहले प्रीव्यू में देखें।",
-            "es": "Abriendo archivos y redes sociales. Reproduce videos o lee documentos antes de eliminar.",
-        }.get(language, "Opening Social and Storage Data. Click any WhatsApp filter, or select a video, audio, or document to play it first.")
-        return (msg, 1)
-    if any(k in q for k in ("risk", "virus", "apk", "update", "battery", "jarvis", "hud", "qr", "আপডেট", "সিকিউরিটি")):
-        msg = {
-            "bn": "জার্ভিস সাইবার HUD এবং সিকিউরিটি প্যানেল খুলছি। এখান থেকে QR কোড স্ক্যান করে ফোনে ইনস্টল করা যাবে।",
-            "hi": "JARVIS Cyber HUD खोल रहा हूँ। यहाँ से फ़ोन में इंस्टॉल के लिए QR कोड स्कैन करें।",
-            "es": "Abriendo el panel JARVIS Cyber HUD y código QR de descarga.",
-        }.get(language, "Opening Boost, Risk and Updates with JARVIS Cyber HUD, APK risk scanner, and phone download QR code.")
-        return (msg, 4)
-    if any(k in q for k in ("delete", "remove", "clean", "permission", "ডিলিট")):
-        msg = {
-            "bn": "নিরাপত্তার জন্য ফাইল ডিলিট করতে প্রথমে ফাইল বেছে নিয়ে পারমিশন বক্সে টিক দিতে হবে।",
-            "hi": "सुरक्षा के लिए किसी भी फ़ाइल को हटाने से पहले अनुमति बॉक्स पर टिक करना ज़रूरी है।",
-            "es": "Para tu seguridad, siempre debes confirmar el permiso antes de eliminar.",
-        }.get(language, "Deletion is always permission-gated. Select items, click Delete Selected, tick confirmation, and approve.")
-        return (msg, None)
-    msg = {
-        "bn": "আমি S.D. AI অ্যাসিস্ট্যান্ট। স্ক্যান করুন বা যেকোনো ট্যাবে গেলে আমি এই অ্যাপের স্ক্রিন দেখে আপনাকে সাহায্য করব।",
-        "hi": "मैं S.D. AI असिस्टेंट हूँ। स्कैन शुरू करें और मैं स्क्रीन देखकर आपको सही सलाह दूँगा।",
-        "es": "Soy S.D. AI Asistente. Inicia un escaneo para recibir guía inteligente en pantalla.",
-    }.get(language, "I am S.D. AI Guide with persistent memory. Start a scan and I will guide you step-by-step on this screen.")
-    return (msg, 0)
+    msg, _en, page, _new_lang = build_vip_voice_reply(query, language=language)
+    return (msg, page)

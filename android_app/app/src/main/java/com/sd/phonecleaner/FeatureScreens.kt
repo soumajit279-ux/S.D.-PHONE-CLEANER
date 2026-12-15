@@ -340,7 +340,7 @@ fun VirusRiskScreen(onBack: () -> Unit, onOpenStorage: () -> Unit, onOpenBoost: 
             }
 
             if (!scanning && riskyApps.isNotEmpty()) {
-                Text("Apps to Review (${riskyApps.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF0F172A))
+                Text("Apps to Review (${riskyApps.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color.White)
                 riskyApps.forEach { app ->
                     Surface(
                         color = GlassWhite,
@@ -694,7 +694,7 @@ fun PaymentProtectionScreen(onBack: () -> Unit) {
                 }
             }
 
-            Text("Protected UPI & Payment Apps", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF0F172A))
+            Text("Protected UPI & Payment Apps", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color.White)
 
             Surface(
                 color = GlassWhite,

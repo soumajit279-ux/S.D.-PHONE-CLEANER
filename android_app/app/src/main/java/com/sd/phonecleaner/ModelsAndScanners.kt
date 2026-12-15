@@ -210,10 +210,10 @@ fun saveAiBrainState(context: Context, state: AiBrainState) {
 data class VoicePersonaOption(val id: String, val label: String, val pitch: Float, val rate: Float)
 
 val AI_VOICE_PERSONAS = listOf(
-    VoicePersonaOption("female_warm", "Ananya (Female • Warm)", 1.08f, 1.0f),
-    VoicePersonaOption("male_jarvis", "JARVIS Core (Male • Deep)", 0.80f, 0.96f),
-    VoicePersonaOption("female_crisp", "Nova AI (Female • Crisp)", 1.18f, 1.08f),
-    VoicePersonaOption("male_calm", "Aarav (Male • Calm)", 0.90f, 0.98f)
+    VoicePersonaOption("female_warm", "Ananya (Female • Warm)", 1.04f, 1.0f),
+    VoicePersonaOption("male_jarvis", "JARVIS Core (Male • Deep)", 0.74f, 0.96f),
+    VoicePersonaOption("female_crisp", "Nova AI (Female • Crisp)", 1.14f, 1.06f),
+    VoicePersonaOption("male_calm", "Aarav (Male • Calm)", 0.84f, 0.98f)
 )
 
 val AI_LANGUAGES = listOf(

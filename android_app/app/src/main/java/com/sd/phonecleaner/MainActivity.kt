@@ -5,6 +5,7 @@ import android.accounts.AccountManager
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.media.MediaPlayer
@@ -13,12 +14,16 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
@@ -306,11 +311,17 @@ fun SDPhoneCleanerApp() {
             val voices = tts.voices
             if (voices != null) {
                 val wantMale = stateOverride.voiceId.contains("male")
-                val match = voices.firstOrNull { v ->
-                    v.locale.language == loc.language &&
-                        ((wantMale && v.name.contains("male", ignoreCase = true) && !v.name.contains("female", ignoreCase = true)) ||
-                            (!wantMale && v.name.contains("female", ignoreCase = true)))
-                }
+                val sameLang = voices.filter { v -> v.locale.language == loc.language }
+                val maleMarkers = listOf("male", "-bnm-", "-end-", "-iom-", "-tpd-", "-rjs-", "-mid-", "-gbd-", "-sfd-")
+                val femaleMarkers = listOf("female", "-bnf-", "-ene-", "-tpf-", "-iol-", "-sfg-", "-gba-")
+                val match = sameLang.firstOrNull { v ->
+                    val n = v.name.lowercase()
+                    if (wantMale) {
+                        maleMarkers.any { n.contains(it) } && femaleMarkers.none { n.contains(it) }
+                    } else {
+                        femaleMarkers.any { n.contains(it) }
+                    }
+                } ?: if (wantMale) sameLang.firstOrNull { v -> femaleMarkers.none { v.name.lowercase().contains(it) } } else sameLang.firstOrNull()
                 if (match != null) tts.voice = match
             }
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sd_ai_msg")
@@ -347,35 +358,230 @@ fun SDPhoneCleanerApp() {
         }
     }
 
+    fun speechLocaleTag(code: String): String = when (code) {
+        "bn" -> "bn-IN"
+        "hi" -> "hi-IN"
+        "es" -> "es-ES"
+        "ar" -> "ar-SA"
+        else -> "en-IN"
+    }
+
+    var liveMicOn by remember { mutableStateOf(false) }
+    var micListeningNow by remember { mutableStateOf(false) }
+    var lastHeardText by remember { mutableStateOf<String?>(null) }
+
+    val speechRecognizer = remember {
+        try {
+            if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun handleVoiceInput(spokenRaw: String): String {
+        val spoken = spokenRaw.lowercase()
+        val lang = aiState.languageCode
+        val photos = itemsList.filter { it.category == "Photos" }
+        val videos = itemsList.filter { it.category == "Videos" }
+        val apks = itemsList.filter { it.category == "APKs" }
+        val wa = itemsList.filter { it.socialSource == "WhatsApp" }
+        return when {
+            "bengali" in spoken || "bangla" in spoken || "বাংলা" in spoken -> {
+                val upd = aiState.copy(languageCode = "bn")
+                aiState = upd
+                saveAiBrainState(context, upd)
+                "হ্যাঁ, শুনতে পাচ্ছি! এখন থেকে আমি গুছিয়ে বাংলায় কথা বলব—আপনার স্টোরেজ বা ছবি নিয়ে যা জানতে চান বলুন।"
+            }
+            "english" in spoken || "ইংরেজি" in spoken -> {
+                val upd = aiState.copy(languageCode = "en")
+                aiState = upd
+                saveAiBrainState(context, upd)
+                "Sure, switching to English now — I can check your photos, duplicates, or battery anytime."
+            }
+            "hindi" in spoken || "হিন্দি" in spoken || "हिंदी" in spoken -> {
+                val upd = aiState.copy(languageCode = "hi")
+                aiState = upd
+                saveAiBrainState(context, upd)
+                "हाँ बिल्कुल! अब से मैं हिंदी में बात करूँगा। बताइए क्या चेक करना है?"
+            }
+            "weather" in spoken || "news" in spoken || "cricket" in spoken || "youtube" in spoken || "আবহাওয়া" in spoken || "খবর" in spoken -> {
+                if (lang == "bn") "দুঃখিত, আমি কেবল S.D.PHONE CLEANER অ্যাপের ভেতরের স্ক্রিন দেখতে ও সাহায্য করতে পারি—বাইরের তথ্যের অ্যাক্সেস আমার নেই।"
+                else "Sorry, I can only inspect files and tools inside S.D.PHONE CLEANER — I don't have access outside this app."
+            }
+            "dup" in spoken || "similar" in spoken || "ডুপ্লিকেট" in spoken -> {
+                subRoute = ActiveRoute.Home; bottomTab = 2
+                if (lang == "bn") "আমি চেক করে বলছি—${dupGroups.size}টি ডুপ্লিকেট গ্রুপ পাওয়া গেছে (${formatBytes(totalReclaimable)})। আসল ছবি নিরাপদ রেখে বাড়তি কপি ডিলিট করতে পারবেন।"
+                else "Let me check that for you — found ${dupGroups.size} duplicate group(s) (${formatBytes(totalReclaimable)}). Originals stay safe."
+            }
+            "photo" in spoken || "pic" in spoken || "image" in spoken || "ফটো" in spoken || "ছবি" in spoken -> {
+                subRoute = ActiveRoute.Storage("Photos")
+                val pSize = formatBytes(photos.sumOf { it.sizeBytes })
+                if (lang == "bn") "হ্যাঁ, এখনই দেখে বলছি—আপনার ফোনে ${photos.size}টি ফটো রয়েছে ($pSize)। আমি ফটো সেকশনটি খুলে দিয়েছি।"
+                else "Checking right now — you have ${photos.size} photo(s) using $pSize. Opening Photos for you."
+            }
+            "video" in spoken || "ভিডিও" in spoken -> {
+                subRoute = ActiveRoute.Storage("Videos")
+                val vSize = formatBytes(videos.sumOf { it.sizeBytes })
+                if (lang == "bn") "আমি দেখে বলছি—আপনার ডিভাইসে ${videos.size}টি ভিডিও রয়েছে ($vSize)।"
+                else "Checking right now — you have ${videos.size} video(s) totaling $vSize."
+            }
+            "apk" in spoken || "app" in spoken -> {
+                subRoute = ActiveRoute.Storage("APKs")
+                if (lang == "bn") "চেক করে বলছি—আপনার ডিভাইসে ${apks.size}টি APK ফাইল রয়েছে।"
+                else "Found ${apks.size} APK installer file(s) ready to inspect."
+            }
+            "whatsapp" in spoken || "social" in spoken || "হোয়াটসঅ্যাপ" in spoken -> {
+                subRoute = ActiveRoute.Storage("WhatsApp")
+                val wSize = formatBytes(wa.sumOf { it.sizeBytes })
+                if (lang == "bn") "হ্যাঁ, এখনই দেখে বলছি—WhatsApp-এ ${wa.size}টি ফাইল রয়েছে ($wSize)।"
+                else "Checking WhatsApp folder — ${wa.size} file(s) using $wSize."
+            }
+            "bat" in spoken || "mah" in spoken || "ব্যাটারি" in spoken -> {
+                subRoute = ActiveRoute.Battery
+                val bh = readBatteryDetails(context)
+                if (lang == "bn") "আমি দেখে বলছি—ব্যাটারির আসল ক্ষমতা ${bh.designCapacityMah} mAh এবং বর্তমান কার্যক্ষমতা ${bh.estimatedCurrentMaxMah} mAh (${bh.healthPct}%)।"
+                else "Checking Battery Health — Original ${bh.designCapacityMah} mAh vs current effective ${bh.estimatedCurrentMaxMah} mAh (${bh.healthPct}%)."
+            }
+            "storage" in spoken || "space" in spoken || "স্টোরেজ" in spoken -> {
+                if (lang == "bn") "চেক করে বলছি—মোট ${formatBytes(deviceSpace.totalBytes)}-এর মধ্যে ${formatBytes(deviceSpace.freeBytes)} জায়গা ফাঁকা রয়েছে।"
+                else "You have ${formatBytes(deviceSpace.freeBytes)} free out of ${formatBytes(deviceSpace.totalBytes)} total storage."
+            }
+            "hear" in spoken || "hello" in spoken || "hi" in spoken || "শুনতে" in spoken || "হ্যালো" in spoken -> {
+                if (lang == "bn") "হ্যাঁ, আমি আপনার কথা স্পষ্ট শুনতে পাচ্ছি! বলুন, ফটো, ভিডিও, ডুপ্লিকেট বা ব্যাটারির কী চেক করে দেব?"
+                else "Yes, I hear you clearly! Ask me how many photos, duplicates, or battery health you want to check."
+            }
+            "virus" in spoken || "risk" in spoken || "pay" in spoken -> {
+                subRoute = ActiveRoute.Viruses
+                if (lang == "bn") "সিকিউরিটি স্ক্যানার খুলে দিচ্ছি।" else "Opening Virus and Risk Scanner."
+            }
+            "boost" in spoken || "ram" in spoken -> {
+                subRoute = ActiveRoute.Boost
+                if (lang == "bn") "সিস্টেম বুস্ট ও র‍্যাম অপ্টিমাইজার খুলে দিচ্ছি।" else "Opening System Boost."
+            }
+            else -> {
+                if (lang == "bn") "আমি কেবল অ্যাপের ভেতরের স্টোরেজ ও টুলস নিয়ে সাহায্য করতে পারি। জানতে চাইলে বলুন—কতগুলো ফটো আছে, ডুপ্লিকেট দেখাও, ব্যাটারি চেক করো বা বাংলায় বলো।"
+                else "I only assist with screens & files inside S.D.PHONE CLEANER. Ask 'How many photos', 'Show duplicates', 'Battery health', or 'Speak in Bengali'."
+            }
+        }
+    }
+
     val voiceCommandLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
-            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.lowercase() ?: ""
-            val reply = when {
-                "dup" in spoken || "photo" in spoken || "ডুপ্লিকেট" in spoken -> {
-                    subRoute = ActiveRoute.Home; bottomTab = 2
-                    "Opening Duplicate Photos. I keep best originals safe and guide extra cleanup."
-                }
-                "whatsapp" in spoken || "video" in spoken || "file" in spoken || "doc" in spoken -> {
-                    subRoute = ActiveRoute.Home; bottomTab = 1
-                    "Opening Social Media Cleaners and media preview."
-                }
-                "bat" in spoken || "mah" in spoken || "ব্যাটারি" in spoken -> {
-                    subRoute = ActiveRoute.Battery
-                    "Opening Battery Health showing original versus current mAh capacity."
-                }
-                "virus" in spoken || "risk" in spoken -> {
-                    subRoute = ActiveRoute.Viruses
-                    "Opening Virus and Risk Scanner."
-                }
-                "boost" in spoken || "ram" in spoken -> {
-                    subRoute = ActiveRoute.Boost
-                    "Opening System Boost."
-                }
-                else -> "You can say scan phone, duplicate photos, WhatsApp, or battery health."
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: ""
+            if (spoken.isNotBlank()) {
+                lastHeardText = spoken
+                speakAi(handleVoiceInput(spoken))
             }
-            speakAi(reply)
+        }
+    }
+
+    fun startInlineListening() {
+        val sr = speechRecognizer
+        if (sr == null) {
+            try {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLocaleTag(aiState.languageCode))
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLocaleTag(aiState.languageCode))
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Listening in ${aiState.languageCode.uppercase()}...")
+                }
+                voiceCommandLauncher.launch(intent)
+            } catch (_: Exception) {
+                liveMicOn = false
+            }
+            return
+        }
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLocaleTag(aiState.languageCode))
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLocaleTag(aiState.languageCode))
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            }
+            sr.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) { micListeningNow = true }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() { micListeningNow = false }
+                override fun onError(error: Int) {
+                    micListeningNow = false
+                    if (liveMicOn && aiState.aiEnabled) {
+                        scope.launch {
+                            delay(550)
+                            if (liveMicOn && aiState.aiEnabled) startInlineListening()
+                        }
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    micListeningNow = false
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+                    if (spoken.isNotBlank()) {
+                        lastHeardText = spoken
+                        speakAi(handleVoiceInput(spoken))
+                    } else if (liveMicOn && aiState.aiEnabled) {
+                        scope.launch {
+                            delay(400)
+                            if (liveMicOn && aiState.aiEnabled) startInlineListening()
+                        }
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            sr.startListening(intent)
+        } catch (_: Exception) {
+            micListeningNow = false
+            liveMicOn = false
+        }
+    }
+
+    val recordAudioPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            liveMicOn = true
+            startInlineListening()
+        } else {
+            liveMicOn = false
+            try {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLocaleTag(aiState.languageCode))
+                }
+                voiceCommandLauncher.launch(intent)
+            } catch (_: Exception) {}
+        }
+    }
+
+    DisposableEffect(ttsReady) {
+        if (ttsReady) {
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onError(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    if (liveMicOn && aiState.aiEnabled) {
+                        scope.launch {
+                            delay(250)
+                            if (liveMicOn && aiState.aiEnabled) startInlineListening()
+                        }
+                    }
+                }
+            })
+        }
+        onDispose {
+            liveMicOn = false
+            try { speechRecognizer?.cancel(); speechRecognizer?.destroy() } catch (_: Exception) {}
+        }
+    }
+
+    BackHandler(enabled = previewItem != null || subRoute != ActiveRoute.Home || bottomTab != 0) {
+        when {
+            previewItem != null -> previewItem = null
+            subRoute != ActiveRoute.Home -> subRoute = ActiveRoute.Home
+            bottomTab != 0 -> bottomTab = 0
         }
     }
 
@@ -627,8 +833,9 @@ fun SDPhoneCleanerApp() {
             )
             Column(modifier = Modifier.padding(pad).fillMaxSize()) {
                 AiCopilotBanner(
-                    advice = adviceText,
+                    advice = if (micListeningNow) "🎙️ Listening in ${aiState.languageCode.uppercase()}... Speak now" else if (!lastHeardText.isNullOrBlank()) "\"$lastHeardText\" → $adviceText" else adviceText,
                     aiEnabled = aiState.aiEnabled,
+                    liveMicOn = liveMicOn,
                     onSpeak = { speakAi(adviceText) },
                     onToggleMute = {
                         val nextOn = !aiState.aiEnabled
@@ -636,20 +843,27 @@ fun SDPhoneCleanerApp() {
                         aiState = updated
                         saveAiBrainState(context, updated)
                         if (!nextOn) {
+                            liveMicOn = false
+                            micListeningNow = false
                             try { tts.stop() } catch (_: Exception) {}
+                            try { speechRecognizer?.cancel() } catch (_: Exception) {}
                         } else {
                             speakAi(adviceText, updated)
                         }
                     },
                     onMic = {
-                        try {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask S.D. AI Voice Assistant...")
+                        if (liveMicOn) {
+                            liveMicOn = false
+                            micListeningNow = false
+                            try { speechRecognizer?.cancel() } catch (_: Exception) {}
+                        } else {
+                            val hasRec = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (hasRec) {
+                                liveMicOn = true
+                                startInlineListening()
+                            } else {
+                                recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
-                            voiceCommandLauncher.launch(intent)
-                        } catch (_: Exception) {
-                            speakAi(adviceText)
                         }
                     },
                     onConfig = { showAiDialog = true }
@@ -825,8 +1039,11 @@ fun SDPhoneCleanerApp() {
     }
 
     previewItem?.let { item ->
+        val pool = itemsList.filter { it.category == item.category }.ifEmpty { itemsList }
         FilePreviewDialog(
             item = item,
+            previewPool = pool,
+            onNavigateItem = { previewItem = it },
             onDismiss = { previewItem = null }
         )
     }
@@ -1618,8 +1835,15 @@ private fun AppLockDialog(context: Context, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun FilePreviewDialog(item: PhoneItem, onDismiss: () -> Unit) {
+private fun FilePreviewDialog(
+    item: PhoneItem,
+    previewPool: List<PhoneItem> = emptyList(),
+    onNavigateItem: (PhoneItem) -> Unit = {},
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
+    val curIdx = previewPool.indexOfFirst { it.uri == item.uri }.takeIf { it >= 0 } ?: 0
+    val canStep = previewPool.size > 1
     val lower = item.name.lowercase()
     val isVideo = item.category == "Videos"
     val isAudio = item.category == "Audio"
@@ -1676,45 +1900,59 @@ private fun FilePreviewDialog(item: PhoneItem, onDismiss: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (canStep) {
+                        Surface(color = SoftBlue, shape = RoundedCornerShape(999.dp)) {
+                            Text(
+                                "${curIdx + 1} / ${previewPool.size}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = DeepBlue,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close", tint = DeepBlue)
                     }
                 }
 
-                when {
-                    isPhoto -> {
-                        ThumbnailPreview(
-                            uri = item.uri,
-                            sizePx = 720,
-                            modifier = Modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(14.dp))
-                        )
-                    }
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    key(item.uri) {
+                        when {
+                            isPhoto -> {
+                                ThumbnailPreview(
+                                    uri = item.uri,
+                                    sizePx = 720,
+                                    modifier = Modifier.fillMaxWidth().height(290.dp).clip(RoundedCornerShape(14.dp))
+                                )
+                            }
 
-                    isVideo -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(260.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.Black)
-                        ) {
-                            AndroidView(
-                                modifier = Modifier.fillMaxSize(),
-                                factory = { ctx ->
-                                    VideoView(ctx).apply {
-                                        val controller = MediaController(ctx)
-                                        controller.setAnchorView(this)
-                                        setMediaController(controller)
-                                        setVideoURI(item.uri)
-                                        setOnPreparedListener { mp ->
-                                            mp.isLooping = true
-                                            start()
+                            isVideo -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(260.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.Black)
+                                ) {
+                                    AndroidView(
+                                        modifier = Modifier.fillMaxSize(),
+                                        factory = { ctx ->
+                                            VideoView(ctx).apply {
+                                                val controller = MediaController(ctx)
+                                                controller.setAnchorView(this)
+                                                setMediaController(controller)
+                                                setVideoURI(item.uri)
+                                                setOnPreparedListener { mp ->
+                                                    mp.isLooping = true
+                                                    mp.setVolume(1f, 1f)
+                                                    start()
+                                                }
+                                            }
                                         }
-                                    }
+                                    )
                                 }
-                            )
-                        }
-                    }
+                            }
 
                     isAudio -> {
                         var isPlaying by remember(item.uri) { mutableStateOf(false) }
@@ -1907,6 +2145,40 @@ private fun FilePreviewDialog(item: PhoneItem, onDismiss: () -> Unit) {
                         }
                     }
                 }
+                    }
+                    if (canStep) {
+                        IconButton(
+                            onClick = {
+                                val prev = (curIdx - 1 + previewPool.size) % previewPool.size
+                                onNavigateItem(previewPool[prev])
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 6.dp)
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF061A40).copy(alpha = 0.70f))
+                                .border(1.dp, Color(0xFF7DD3FC), CircleShape)
+                        ) {
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                val next = (curIdx + 1) % previewPool.size
+                                onNavigateItem(previewPool[next])
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 6.dp)
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF061A40).copy(alpha = 0.70f))
+                                .border(1.dp, Color(0xFF7DD3FC), CircleShape)
+                        ) {
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                }
 
                 Surface(color = SoftBlue, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(10.dp)) {
@@ -1972,18 +2244,19 @@ private fun buildAndroidScreenAdvice(
 private fun AiCopilotBanner(
     advice: String,
     aiEnabled: Boolean,
+    liveMicOn: Boolean,
     onSpeak: () -> Unit,
     onToggleMute: () -> Unit,
     onMic: () -> Unit,
     onConfig: () -> Unit
 ) {
     Surface(
-        color = Color(0xFF0A2D6E),
+        color = Color(0xFF0A2D6E).copy(alpha = 0.56f),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+            .border(1.dp, Color(0xFF7DD3FC).copy(alpha = 0.65f), RoundedCornerShape(14.dp))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -2009,8 +2282,19 @@ private fun AiCopilotBanner(
                 )
             }
             if (aiEnabled) {
-                IconButton(onClick = onMic, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Mic, contentDescription = "Voice Command", tint = Color.White, modifier = Modifier.size(19.dp))
+                IconButton(
+                    onClick = onMic,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(if (liveMicOn) Color(0xFFEF4444).copy(alpha = 0.85f) else Color.Transparent)
+                ) {
+                    Icon(
+                        if (liveMicOn) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
+                        contentDescription = if (liveMicOn) "Stop Live Mic" else "Start Live Mic",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
             }
         }

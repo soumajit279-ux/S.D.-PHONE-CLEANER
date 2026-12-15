@@ -6,6 +6,7 @@ import os
 import tempfile
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Callable
 
@@ -154,37 +155,44 @@ class CleanerEngine:
                         it.sha256 = digest
                         by_sha[digest].append(it)
         else:
+            # Fast parallel SHA-256 on candidate duplicate items
+            def _hash_item(it_ref: FileItem) -> tuple[FileItem, str | None]:
+                if cancel_check and cancel_check():
+                    return (it_ref, None)
+                local_copy = backend.ensure_local_copy(it_ref, self.cache_dir)
+                if not local_copy:
+                    return (it_ref, None)
+                try:
+                    return (it_ref, compute_sha256(local_copy))
+                except OSError:
+                    return (it_ref, None)
+
+            all_sha_items: list[FileItem] = []
             for g_idx, grp in enumerate(size_candidates, start=1):
                 if cancel_check and cancel_check():
                     break
-                if progress_cb and (g_idx == 1 or g_idx % 5 == 0 or g_idx == total_groups):
-                    progress_cb(f"Checking duplicates ({g_idx}/{total_groups}): {grp[0].name}", g_idx, max(1, total_groups))
-                # Fast pre-filter with partial hash for local files
-                if isinstance(backend, LocalStorageBackend):
+                if isinstance(backend, LocalStorageBackend) and len(grp) > 2:
                     by_partial: dict[str, list[FileItem]] = defaultdict(list)
                     for it in grp:
                         try:
-                            ph = compute_partial_hash(it.path)
-                            by_partial[ph].append(it)
+                            by_partial[compute_partial_hash(it.path)].append(it)
                         except OSError:
                             continue
-                    subgroups = [sg for sg in by_partial.values() if len(sg) >= 2]
+                    for sg in by_partial.values():
+                        if len(sg) >= 2:
+                            all_sha_items.extend(sg)
                 else:
-                    subgroups = [grp]
+                    all_sha_items.extend(grp)
 
-                for sg in subgroups:
-                    for it in sg:
-                        if cancel_check and cancel_check():
-                            break
-                        local_copy = backend.ensure_local_copy(it, self.cache_dir)
-                        if not local_copy:
-                            continue
-                        try:
-                            digest = compute_sha256(local_copy)
-                            it.sha256 = digest
-                            by_sha[digest].append(it)
-                        except OSError:
-                            continue
+            if all_sha_items:
+                if progress_cb:
+                    progress_cb(f"Fast-hashing {len(all_sha_items)} candidate file(s)...", 1, len(all_sha_items))
+                workers = 6 if isinstance(backend, LocalStorageBackend) else 2
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    for item_done, digest in pool.map(_hash_item, all_sha_items):
+                        if digest:
+                            item_done.sha256 = digest
+                            by_sha[digest].append(item_done)
 
         dup_photos: list[DuplicateGroup] = []
         dup_files: list[DuplicateGroup] = []
@@ -219,25 +227,32 @@ class CleanerEngine:
                 f for f in files
                 if f.category == FileCategory.PHOTOS and f.size_bytes >= 4096 and f.path not in exact_photo_paths
             ]
-            # Keep scan responsive on huge drives
+            # Keep scan snappy on large Windows drives
             if not isinstance(backend, LocalStorageBackend) and len(photo_items) > 150:
                 photo_items = photo_items[:150]
-            elif len(photo_items) > 1200:
-                photo_items = sorted(photo_items, key=lambda x: x.size_bytes, reverse=True)[:1200]
+            elif len(photo_items) > 600:
+                photo_items = sorted(photo_items, key=lambda x: x.size_bytes, reverse=True)[:600]
 
-            hashed_photos: list[FileItem] = []
-            for idx, p in enumerate(photo_items, start=1):
+            def _dhash_photo(p_item: FileItem) -> FileItem | None:
                 if cancel_check and cancel_check():
-                    break
-                if progress_cb and (idx == 1 or idx % 5 == 0 or idx == len(photo_items)):
-                    progress_cb(f"Analyzing photo similarity ({idx}/{len(photo_items)}): {p.name}", idx, len(photo_items))
-                local_copy = backend.ensure_local_copy(p, self.cache_dir)
+                    return None
+                local_copy = backend.ensure_local_copy(p_item, self.cache_dir)
                 if not local_copy:
-                    continue
+                    return None
                 dh = compute_dhash(local_copy)
                 if dh is not None:
-                    p.dhash = dh
-                    hashed_photos.append(p)
+                    p_item.dhash = dh
+                    return p_item
+                return None
+
+            if progress_cb and photo_items:
+                progress_cb(f"Scanning {len(photo_items)} photo(s) across cores...", 1, len(photo_items))
+            p_workers = 6 if isinstance(backend, LocalStorageBackend) else 2
+            hashed_photos: list[FileItem] = []
+            with ThreadPoolExecutor(max_workers=p_workers) as pool:
+                for res_p in pool.map(_dhash_photo, photo_items):
+                    if res_p is not None:
+                        hashed_photos.append(res_p)
 
             visited: set[int] = set()
             sim_idx = 1

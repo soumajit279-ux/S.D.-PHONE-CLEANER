@@ -54,6 +54,7 @@ from core.voice_assistant import (
     AIBrainMemory,
     WindowsVoiceGuide,
     analyze_in_app_screen,
+    build_vip_voice_reply,
     build_voice_guidance_reply,
     listen_windows_voice_command,
     time_of_day_greeting,
@@ -325,10 +326,15 @@ class MainWindow(QMainWindow):
         controls_row.addWidget(self.btn_ai_setup)
         top_lay.addLayout(controls_row)
 
-        # In-App Screen-Aware AI Copilot Advice Strip
+        # In-App Screen-Aware AI Copilot Advice Strip + Quick Ask Bar
         ai_strip = QHBoxLayout()
-        self.lbl_ai_advice = QLabel("🤖 AI Screen Advisor: Ready — toggle Live Mic or Mute/Unmute anytime.")
+        self.lbl_ai_advice = QLabel("🤖 AI Copilot: Ready — ask about photos, duplicates, or toggle Live Mic.")
         self.lbl_ai_advice.setStyleSheet("color: #0B57D0; font-size: 12px; font-weight: 600;")
+        self.inp_ai_ask = QLineEdit()
+        self.inp_ai_ask.setPlaceholderText("Ask AI (e.g. How many photos?)")
+        self.inp_ai_ask.setMaximumWidth(210)
+        self.inp_ai_ask.setMaximumHeight(28)
+        self.inp_ai_ask.returnPressed.connect(self._on_ask_ai_submitted)
         self.btn_ai_listen = QPushButton("🎙️ Live Mic: OFF")
         self.btn_ai_listen.setObjectName("PrimaryBtn")
         self.btn_ai_listen.setCheckable(True)
@@ -345,6 +351,7 @@ class MainWindow(QMainWindow):
         self.btn_ai_speak.setMaximumHeight(28)
         self.btn_ai_speak.clicked.connect(self.speak_current_screen_advice)
         ai_strip.addWidget(self.lbl_ai_advice, 1)
+        ai_strip.addWidget(self.inp_ai_ask)
         ai_strip.addWidget(self.btn_ai_listen)
         ai_strip.addWidget(self.btn_ai_mute)
         ai_strip.addWidget(self.btn_ai_speak)
@@ -635,6 +642,22 @@ class MainWindow(QMainWindow):
         self.preview_stack.addWidget(media_panel)  # index 2: Video/Audio
 
         p_lay.addWidget(self.preview_stack)
+
+        # Gallery Prev / Next arrow bar so user doesn't have to exit/re-click every photo
+        nav_preview_row = QHBoxLayout()
+        self.btn_prev_preview = QPushButton("◀ Prev")
+        self.btn_prev_preview.setObjectName("SecondaryBtn")
+        self.btn_prev_preview.clicked.connect(lambda: self._step_preview(-1))
+        self.lbl_preview_pos = QLabel("0 / 0")
+        self.lbl_preview_pos.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_preview_pos.setStyleSheet("font-size: 11px; font-weight: 700; color: #0B57D0;")
+        self.btn_next_preview = QPushButton("Next ▶")
+        self.btn_next_preview.setObjectName("SecondaryBtn")
+        self.btn_next_preview.clicked.connect(lambda: self._step_preview(1))
+        nav_preview_row.addWidget(self.btn_prev_preview)
+        nav_preview_row.addWidget(self.lbl_preview_pos, 1)
+        nav_preview_row.addWidget(self.btn_next_preview)
+        p_lay.addLayout(nav_preview_row)
 
         self.lbl_preview_meta = QLabel("")
         self.lbl_preview_meta.setWordWrap(True)
@@ -953,6 +976,31 @@ class MainWindow(QMainWindow):
         self.listen_worker.heard.connect(self._on_voice_command_heard)
         self.listen_worker.start()
 
+    def _on_ask_ai_submitted(self) -> None:
+        txt = self.inp_ai_ask.text().strip()
+        if not txt:
+            return
+        self.inp_ai_ask.clear()
+        self._handle_ai_user_query(txt)
+
+    def _handle_ai_user_query(self, txt: str) -> None:
+        reply, en_fallback, target_page, new_lang = build_vip_voice_reply(
+            txt,
+            language=self.ai_memory.language,
+            scan=self.current_scan,
+            memory=self.ai_memory,
+        )
+        if new_lang:
+            self.ai_memory.language = new_lang
+            self.ai_memory.save()
+        if "scan" in txt.lower() and "dup" not in txt.lower() and "photo" not in txt.lower():
+            self.start_scan()
+        elif target_page is not None:
+            self.switch_page(target_page)
+        self.lbl_ai_advice.setText(f"🤖 \"{txt}\" → {reply}")
+        if self.voice_guide.enabled:
+            self.voice_guide.speak(reply, english_fallback=en_fallback)
+
     def _on_voice_command_heard(self, ok: bool, txt: str) -> None:
         if not ok:
             if self.btn_ai_listen.isChecked():
@@ -962,16 +1010,9 @@ class MainWindow(QMainWindow):
                 self.btn_ai_listen.setText("🎙️ Live Mic: OFF")
                 self.lbl_ai_advice.setText(f"🤖 Mic note: {txt}")
             return
-        spoken_reply, target_page = build_voice_guidance_reply(txt, self.ai_memory.language)
-        if "scan" in txt.lower() and "dup" not in txt.lower():
-            self.start_scan()
-        elif target_page is not None:
-            self.switch_page(target_page)
-        self.lbl_ai_advice.setText(f"🤖 Heard \"{txt}\": {spoken_reply}")
-        if self.voice_guide.enabled:
-            self.voice_guide.speak(spoken_reply)
+        self._handle_ai_user_query(txt)
         if self.btn_ai_listen.isChecked():
-            QTimer.singleShot(900, self.start_voice_command_listen)
+            QTimer.singleShot(1100, self.start_voice_command_listen)
 
     def _refresh_ai_screen_advice(self, speak: bool = False) -> None:
         advice = analyze_in_app_screen(self.stack.currentIndex(), self.current_scan, self.ai_memory)
@@ -1182,8 +1223,22 @@ class MainWindow(QMainWindow):
         self.btn_delete_table.setText(f"🗑️ Delete Selected ({cnt})")
         self.btn_delete_table.setEnabled(cnt > 0)
 
+    def _step_preview(self, delta: int) -> None:
+        total = len(self.filtered_table_items)
+        if total == 0:
+            return
+        cur = self.table_files.currentRow()
+        if cur < 0:
+            nxt = 0
+        else:
+            nxt = (cur + delta) % total
+        self.table_files.selectRow(nxt)
+
     def _on_table_row_selected(self, row: int, _col: int, _prev_r: int, _prev_c: int) -> None:
         self._stop_media()
+        if hasattr(self, "lbl_preview_pos"):
+            tot = len(self.filtered_table_items)
+            self.lbl_preview_pos.setText(f"{row + 1} / {tot}" if 0 <= row < tot else f"0 / {tot}")
         if row < 0 or row >= len(self.filtered_table_items):
             self.current_preview_item = None
             self.btn_open_external.setEnabled(False)
