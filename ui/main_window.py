@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable
 import psutil
 
-from PyQt6.QtCore import Qt, QThread, QUrl, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -327,20 +327,26 @@ class MainWindow(QMainWindow):
 
         # In-App Screen-Aware AI Copilot Advice Strip
         ai_strip = QHBoxLayout()
-        self.lbl_ai_advice = QLabel("🤖 AI Screen Advisor: Ready — click Guide Me or 🎙️ Listen for hands-free control.")
+        self.lbl_ai_advice = QLabel("🤖 AI Screen Advisor: Ready — toggle Live Mic or Mute/Unmute anytime.")
         self.lbl_ai_advice.setStyleSheet("color: #0B57D0; font-size: 12px; font-weight: 600;")
-        self.btn_ai_listen = QPushButton("🎙️ Speak to AI")
+        self.btn_ai_listen = QPushButton("🎙️ Live Mic: OFF")
         self.btn_ai_listen.setObjectName("PrimaryBtn")
+        self.btn_ai_listen.setCheckable(True)
         self.btn_ai_listen.setMaximumHeight(28)
         self.btn_ai_listen.setStyleSheet("padding: 4px 12px; border-radius: 9px; font-weight: 700; font-size: 12px;")
-        self.btn_ai_listen.setToolTip("Speak a voice command using your PC microphone")
-        self.btn_ai_listen.clicked.connect(self.start_voice_command_listen)
+        self.btn_ai_listen.setToolTip("Toggle continuous voice command listening on PC microphone")
+        self.btn_ai_listen.clicked.connect(self.toggle_voice_command_listen)
+        self.btn_ai_mute = QPushButton("🔊 Sound ON" if self.ai_memory.ai_enabled else "🔇 Muted")
+        self.btn_ai_mute.setObjectName("SecondaryBtn")
+        self.btn_ai_mute.setMaximumHeight(28)
+        self.btn_ai_mute.clicked.connect(self.toggle_ai_mute)
         self.btn_ai_speak = QPushButton("🔊 Guide Me")
         self.btn_ai_speak.setObjectName("SecondaryBtn")
         self.btn_ai_speak.setMaximumHeight(28)
         self.btn_ai_speak.clicked.connect(self.speak_current_screen_advice)
         ai_strip.addWidget(self.lbl_ai_advice, 1)
         ai_strip.addWidget(self.btn_ai_listen)
+        ai_strip.addWidget(self.btn_ai_mute)
         ai_strip.addWidget(self.btn_ai_speak)
         top_lay.addLayout(ai_strip)
 
@@ -918,21 +924,43 @@ class MainWindow(QMainWindow):
     def speak_current_screen_advice(self) -> None:
         self._refresh_ai_screen_advice(speak=True)
 
+    def toggle_ai_mute(self) -> None:
+        next_on = not self.voice_guide.enabled
+        self.voice_guide.set_enabled(next_on)
+        self.btn_ai_mute.setText("🔊 Sound ON" if next_on else "🔇 Muted")
+        if next_on:
+            self.lbl_ai_advice.setText("🔊 AI Voice unmuted.")
+            self.speak_current_screen_advice()
+        else:
+            if self.btn_ai_listen.isChecked():
+                self.btn_ai_listen.setChecked(False)
+                self.btn_ai_listen.setText("🎙️ Live Mic: OFF")
+            self.lbl_ai_advice.setText("🔇 AI Voice muted — click Unmute anytime.")
+
+    def toggle_voice_command_listen(self) -> None:
+        if self.btn_ai_listen.isChecked():
+            self.btn_ai_listen.setText("🎙️ Live Mic: ON")
+            self.start_voice_command_listen()
+        else:
+            self.btn_ai_listen.setText("🎙️ Live Mic: OFF")
+            self.lbl_ai_advice.setText("🤖 Live Mic paused.")
+
     def start_voice_command_listen(self) -> None:
         if getattr(self, "listen_worker", None) and self.listen_worker.isRunning():
             return
-        self.btn_ai_listen.setEnabled(False)
-        self.btn_ai_listen.setText("🎙️ Listening...")
         self.lbl_ai_advice.setText("🎙️ Listening via Windows mic... Say 'Scan', 'Duplicates', 'WhatsApp', or 'Updates'.")
         self.listen_worker = VoiceListenWorker()
         self.listen_worker.heard.connect(self._on_voice_command_heard)
         self.listen_worker.start()
 
     def _on_voice_command_heard(self, ok: bool, txt: str) -> None:
-        self.btn_ai_listen.setEnabled(True)
-        self.btn_ai_listen.setText("🎙️ Speak to AI")
         if not ok:
-            self.lbl_ai_advice.setText(f"🤖 Mic note: {txt}")
+            if self.btn_ai_listen.isChecked():
+                self.lbl_ai_advice.setText("🎙️ Live Mic active (waiting for voice command...)")
+                QTimer.singleShot(350, self.start_voice_command_listen)
+            else:
+                self.btn_ai_listen.setText("🎙️ Live Mic: OFF")
+                self.lbl_ai_advice.setText(f"🤖 Mic note: {txt}")
             return
         spoken_reply, target_page = build_voice_guidance_reply(txt, self.ai_memory.language)
         if "scan" in txt.lower() and "dup" not in txt.lower():
@@ -940,7 +968,10 @@ class MainWindow(QMainWindow):
         elif target_page is not None:
             self.switch_page(target_page)
         self.lbl_ai_advice.setText(f"🤖 Heard \"{txt}\": {spoken_reply}")
-        self.voice_guide.speak(spoken_reply)
+        if self.voice_guide.enabled:
+            self.voice_guide.speak(spoken_reply)
+        if self.btn_ai_listen.isChecked():
+            QTimer.singleShot(900, self.start_voice_command_listen)
 
     def _refresh_ai_screen_advice(self, speak: bool = False) -> None:
         advice = analyze_in_app_screen(self.stack.currentIndex(), self.current_scan, self.ai_memory)

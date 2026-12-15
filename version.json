@@ -1,9 +1,9 @@
 {
-  "version": "4.3.2",
-  "android_build": 14,
-  "android_version": "4.3.2",
-  "title": "S.D.PHONE CLEANER v4.3.2 — Full Deep-Blue Phone Manager + AI Voice HUD",
-  "notes": "Unified deep cyber-blue full-height Phone Manager theme across Android, Windows 11, and documentation, with 16+ tools, Media & Social Cleaners, Multilingual AI Voice Copilot, and Direct APK QR.",
+  "version": "4.3.3",
+  "android_build": 15,
+  "android_version": "4.3.3",
+  "title": "S.D.PHONE CLEANER v4.3.3 — Live Mic & 1-Tap Mute/Unmute + Deep-Blue UI",
+  "notes": "Adds 1-tap Mute/Unmute & continuous Live Mic toggle across Android & Windows 11, working Quick Sign-In on Windows, full deep-blue Phone Manager theme, and 16+ mobile tools.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
   "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk"
 }

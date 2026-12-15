@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import requests
 
-APP_VERSION = "4.3.2"
+APP_VERSION = "4.3.3"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
 

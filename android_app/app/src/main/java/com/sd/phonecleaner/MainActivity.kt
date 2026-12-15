@@ -630,6 +630,17 @@ fun SDPhoneCleanerApp() {
                     advice = adviceText,
                     aiEnabled = aiState.aiEnabled,
                     onSpeak = { speakAi(adviceText) },
+                    onToggleMute = {
+                        val nextOn = !aiState.aiEnabled
+                        val updated = aiState.copy(aiEnabled = nextOn)
+                        aiState = updated
+                        saveAiBrainState(context, updated)
+                        if (!nextOn) {
+                            try { tts.stop() } catch (_: Exception) {}
+                        } else {
+                            speakAi(adviceText, updated)
+                        }
+                    },
                     onMic = {
                         try {
                             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -1962,6 +1973,7 @@ private fun AiCopilotBanner(
     advice: String,
     aiEnabled: Boolean,
     onSpeak: () -> Unit,
+    onToggleMute: () -> Unit,
     onMic: () -> Unit,
     onConfig: () -> Unit
 ) {
@@ -1986,12 +1998,17 @@ private fun AiCopilotBanner(
                 fontSize = 11.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).clickable { onSpeak() }
+                modifier = Modifier.weight(1f).clickable { if (aiEnabled) onSpeak() else onToggleMute() }
             )
+            IconButton(onClick = onToggleMute, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    if (aiEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                    contentDescription = if (aiEnabled) "Mute AI Voice" else "Unmute AI Voice",
+                    tint = if (aiEnabled) Color(0xFF38BDF8) else Color(0xFFFCA5A5),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
             if (aiEnabled) {
-                IconButton(onClick = onSpeak, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.VolumeUp, contentDescription = "Speak Guidance", tint = Color(0xFF38BDF8), modifier = Modifier.size(19.dp))
-                }
                 IconButton(onClick = onMic, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Rounded.Mic, contentDescription = "Voice Command", tint = Color.White, modifier = Modifier.size(19.dp))
                 }
