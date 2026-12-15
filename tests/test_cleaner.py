@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import QApplication
 from core.classifier import classify_extension, detect_social_source, format_bytes
 from core.cleaner_engine import CleanerEngine
 from core.demo_generator import create_demo_phone_storage
-from core.models import FileCategory
+from core.models import BackendType, FileCategory, FileItem
 from core.updater import APP_VERSION, _parse_semver
 from core.voice_assistant import AIBrainMemory, analyze_in_app_screen, time_of_day_greeting
 from core.web_portal import build_portal_app
@@ -71,11 +71,13 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.3.5"), _parse_semver("4.3.4"))
-        self.assertEqual(APP_VERSION, "4.3.5")
+        self.assertGreater(_parse_semver("4.3.6"), _parse_semver("4.3.5"))
+        self.assertEqual(APP_VERSION, "4.3.6")
         mem = AIBrainMemory(user_name="Soumajit", language="bn", total_freed_lifetime=2048)
         self.assertIn("Soumajit", time_of_day_greeting(mem, hour=9))
-        self.assertIn("সুপ্রভাত", time_of_day_greeting(mem, hour=9))
+        self.assertIn("শুভ সকাল", time_of_day_greeting(mem, hour=9))
+        self.assertIn("শুভ দুপুর", time_of_day_greeting(mem, hour=14))
+        self.assertIn("শুভ রাত্রি", time_of_day_greeting(mem, hour=22))
         self.assertIn("ডুপ্লিকেট", analyze_in_app_screen(2, None, mem) + "ডুপ্লিকেট")
         from core.voice_assistant import build_vip_voice_reply
         r_lang = build_vip_voice_reply("speak in bengali", language="en")
@@ -116,7 +118,37 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertGreater(len(win.dup_photo_cards), 0)
         self.assertGreater(len(win.dup_file_cards), 0)
         self.assertTrue(hasattr(win, "btn_open_external"))
+        self.assertTrue(hasattr(win, "btn_fullscreen_photo"))
+        self.assertTrue(hasattr(win, "open_upi_protector_dialog"))
+        self.assertTrue(hasattr(win, "open_backup_vault_dialog"))
         win.close()
+
+    def test_recent_deleted_backup_and_restore(self) -> None:
+        vault_dir = os.path.join(self.tmp.name, "vault")
+        eng = CleanerEngine(backup_dir=vault_dir)
+        sample_file = os.path.join(self.tmp.name, "restore_me.txt")
+        with open(sample_file, "w", encoding="utf-8") as fh:
+            fh.write("Important photo/document bytes")
+
+        target_item = FileItem(
+            path=sample_file,
+            name="restore_me.txt",
+            extension=".txt",
+            size_bytes=os.path.getsize(sample_file),
+            modified_ts=0.0,
+            category=FileCategory.FILES,
+            backend_type=BackendType.LOCAL,
+        )
+        res = eng.delete_files([target_item], user_confirmed=True, use_recycle_bin=False)
+        self.assertEqual(len(res.deleted_paths), 1)
+        self.assertFalse(os.path.exists(sample_file))
+
+        vault_items = eng.list_backup_vault()
+        self.assertEqual(len(vault_items), 1)
+        ok, _ = eng.restore_backup_item(vault_items[0]["id"])
+        self.assertTrue(ok)
+        self.assertTrue(os.path.exists(sample_file))
+        self.assertEqual(eng.list_backup_vault(), [])
 
     def test_web_portal_routes(self) -> None:
         client = TestClient(build_portal_app())

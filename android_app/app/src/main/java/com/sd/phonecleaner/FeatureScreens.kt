@@ -652,7 +652,7 @@ fun PaymentProtectionScreen(onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        SubScreenHeader("Payment Protection", "Security check before opening UPI apps", onBack)
+        SubScreenHeader("💳 UPI Protector", "Security check before opening UPI apps", onBack)
 
         Column(
             modifier = Modifier
@@ -1174,12 +1174,23 @@ fun AppManagementScreen(
 }
 
 @Composable
-fun ThumbnailPreview(uri: Uri, sizePx: Int, modifier: Modifier) {
+fun ThumbnailPreview(
+    uri: Uri,
+    sizePx: Int,
+    modifier: Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    highRes: Boolean = false
+) {
     val context = LocalContext.current
-    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, key1 = uri) {
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, key1 = uri, key2 = highRes) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                if (highRes) {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+                        android.graphics.BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+                    }
+                } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                     context.contentResolver.loadThumbnail(uri, android.util.Size(sizePx, sizePx), null).asImageBitmap()
                 } else {
                     context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -1197,7 +1208,7 @@ fun ThumbnailPreview(uri: Uri, sizePx: Int, modifier: Modifier) {
         Image(
             bitmap = bitmap!!,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
+            contentScale = contentScale,
             modifier = modifier
         )
     } else {

@@ -13,6 +13,7 @@ from PyQt6.QtGui import QDesktopServices, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -101,6 +102,106 @@ class ScanWorker(QThread):
             self.finished_scan.emit(result)
         except Exception as exc:
             self.failed_scan.emit(str(exc))
+
+
+class ClickableImageLabel(QLabel):
+    """QLabel that emits clicked when the user clicks the preview photo."""
+
+    clicked = pyqtSignal()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+
+class FullscreenPhotoDialog(QDialog):
+    """Edge-to-edge zoomable photo lightbox with gallery navigation."""
+
+    def __init__(
+        self,
+        pixmap: QPixmap,
+        title: str,
+        step_cb: Callable[[int], tuple[QPixmap, str] | None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setStyleSheet("QDialog { background-color: #030712; }")
+        self._base_pix = pixmap
+        self._zoom = 1.0
+        self._step_cb = step_cb
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 12)
+        lay.setSpacing(8)
+
+        top = QHBoxLayout()
+        self.lbl_title = QLabel(title)
+        self.lbl_title.setStyleSheet("color: #FFFFFF; font-size: 14px; font-weight: 800;")
+        top.addWidget(self.lbl_title, 1)
+
+        btn_prev = QPushButton("◀ Prev")
+        btn_next = QPushButton("Next ▶")
+        btn_zin = QPushButton("🔍 +")
+        btn_zout = QPushButton("🔎 -")
+        btn_reset = QPushButton("Fit")
+        btn_close = QPushButton("✕ Close")
+        for b in (btn_prev, btn_next, btn_zin, btn_zout, btn_reset, btn_close):
+            b.setStyleSheet(
+                "QPushButton { background: #1E293B; color: #FFFFFF; border: 1px solid #38BDF8; "
+                "border-radius: 8px; padding: 6px 12px; font-weight: 700; }"
+                "QPushButton:hover { background: #0B57D0; }"
+            )
+        btn_prev.clicked.connect(lambda: self._navigate(-1))
+        btn_next.clicked.connect(lambda: self._navigate(1))
+        btn_zin.clicked.connect(lambda: self._set_zoom(self._zoom * 1.35))
+        btn_zout.clicked.connect(lambda: self._set_zoom(self._zoom / 1.35))
+        btn_reset.clicked.connect(lambda: self._set_zoom(1.0))
+        btn_close.clicked.connect(self.accept)
+        for b in (btn_prev, btn_next, btn_zin, btn_zout, btn_reset, btn_close):
+            top.addWidget(b)
+        lay.addLayout(top)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.scroll.setStyleSheet("QScrollArea { border: none; background: #030712; }")
+        self.img_label = ClickableImageLabel()
+        self.img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.img_label.clicked.connect(lambda: self._set_zoom(2.0 if self._zoom <= 1.15 else 1.0))
+        self.scroll.setWidget(self.img_label)
+        lay.addWidget(self.scroll, 1)
+
+        self.showMaximized()
+        QTimer.singleShot(40, self._render)
+
+    def _navigate(self, delta: int) -> None:
+        if not self._step_cb:
+            return
+        res = self._step_cb(delta)
+        if res:
+            pix, new_title = res
+            self._base_pix = pix
+            self.lbl_title.setText(new_title)
+            self._zoom = 1.0
+            self._render()
+
+    def _set_zoom(self, factor: float) -> None:
+        self._zoom = max(0.5, min(4.0, factor))
+        self._render()
+
+    def _render(self) -> None:
+        if self._base_pix.isNull():
+            return
+        vp = self.scroll.viewport().size()
+        w = max(400, int(vp.width() * 0.96 * self._zoom))
+        h = max(300, int(vp.height() * 0.96 * self._zoom))
+        scaled = self._base_pix.scaled(
+            w, h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+        )
+        self.img_label.setPixmap(scaled)
 
 
 class DeleteWorker(QThread):
@@ -315,6 +416,10 @@ class MainWindow(QMainWindow):
         self.btn_ai_setup.setObjectName("SecondaryBtn")
         self.btn_ai_setup.clicked.connect(self.open_ai_setup_dialog)
 
+        self.btn_top_updates = QPushButton("🔄 Updates")
+        self.btn_top_updates.setObjectName("SecondaryBtn")
+        self.btn_top_updates.clicked.connect(lambda: self.check_for_updates(silent=False))
+
         controls_row.addWidget(lbl_dev)
         controls_row.addWidget(self.combo_devices, 1)
         controls_row.addWidget(self.btn_refresh)
@@ -324,6 +429,7 @@ class MainWindow(QMainWindow):
         controls_row.addWidget(self.btn_stop)
         controls_row.addWidget(self.btn_portal)
         controls_row.addWidget(self.btn_ai_setup)
+        controls_row.addWidget(self.btn_top_updates)
         top_lay.addLayout(controls_row)
 
         # In-App Screen-Aware AI Copilot Advice Strip + Quick Ask Bar
@@ -379,8 +485,12 @@ class MainWindow(QMainWindow):
         self.btn_apply_update = QPushButton("⬇ Update Now")
         self.btn_apply_update.setObjectName("PrimaryBtn")
         self.btn_apply_update.clicked.connect(self.apply_pending_update)
+        self.btn_dismiss_update = QPushButton("✕")
+        self.btn_dismiss_update.setObjectName("SecondaryBtn")
+        self.btn_dismiss_update.clicked.connect(lambda: self.update_banner.setVisible(False))
         ub_lay.addWidget(self.lbl_update_msg, 1)
         ub_lay.addWidget(self.btn_apply_update)
+        ub_lay.addWidget(self.btn_dismiss_update)
         top_lay.addWidget(self.update_banner)
 
         right_col.addWidget(top_bar)
@@ -496,6 +606,33 @@ class MainWindow(QMainWindow):
         ac_lay.addWidget(btn_go_files)
         lay.addWidget(action_card)
 
+        # Phone Manager Tools & Protectors Strip (Preview Emoji Parity)
+        tools_card = QFrame()
+        tools_card.setObjectName("Card")
+        tc_lay = QVBoxLayout(tools_card)
+        tc_lay.setContentsMargins(16, 12, 16, 12)
+        tc_lay.setSpacing(8)
+        tc_hdr = QLabel("🛠️ Tools & Protectors (UPI Protector • Recent Deleted Backup • Live Telemetry)")
+        tc_hdr.setStyleSheet("font-weight: 800; font-size: 13px; color: #0B57D0;")
+        tc_lay.addWidget(tc_hdr)
+        tools_row = QHBoxLayout()
+        tools_row.setSpacing(8)
+        tool_buttons = [
+            ("📊 Data Usage", lambda: self.switch_page(4)),
+            ("🔋 Battery mAh", lambda: self.switch_page(4)),
+            ("✨ Deep Cleanup", lambda: self.switch_page(2)),
+            ("💳 UPI Protector", self.open_upi_protector_dialog),
+            ("♻️ Recent Deleted & Backup", self.open_backup_vault_dialog),
+            ("🛡️ Viruses & Risks", self.run_risk_file_scan),
+        ]
+        for lbl, handler in tool_buttons:
+            tb = QPushButton(lbl)
+            tb.setObjectName("SecondaryBtn")
+            tb.clicked.connect(handler)
+            tools_row.addWidget(tb)
+        tc_lay.addLayout(tools_row)
+        lay.addWidget(tools_card)
+
         lay.addStretch()
         return page
 
@@ -600,8 +737,10 @@ class MainWindow(QMainWindow):
         self.preview_stack = QStackedWidget()
         self.preview_stack.setFixedHeight(210)
 
-        self.lbl_preview_img = QLabel("Select any file, photo, video,\naudio, or document to inspect")
+        self.lbl_preview_img = ClickableImageLabel("Select any file, photo, video,\naudio, or document to inspect")
         self.lbl_preview_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_preview_img.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lbl_preview_img.clicked.connect(self._open_fullscreen_photo)
         self.lbl_preview_img.setStyleSheet(
             "background: #F8FAFC; border: 1px dashed #CBD5E1; border-radius: 10px; color: #64748B;"
         )
@@ -669,7 +808,12 @@ class MainWindow(QMainWindow):
         self.btn_open_external.setObjectName("SecondaryBtn")
         self.btn_open_external.setEnabled(False)
         self.btn_open_external.clicked.connect(self._open_selected_externally)
+        self.btn_fullscreen_photo = QPushButton("🔍 Tap / Click Photo for Fullscreen")
+        self.btn_fullscreen_photo.setObjectName("PrimaryBtn")
+        self.btn_fullscreen_photo.setVisible(False)
+        self.btn_fullscreen_photo.clicked.connect(self._open_fullscreen_photo)
         self.current_preview_item: FileItem | None = None
+        p_lay.addWidget(self.btn_fullscreen_photo)
         p_lay.addWidget(self.btn_open_external)
         p_lay.addStretch()
 
@@ -898,26 +1042,34 @@ class MainWindow(QMainWindow):
     def check_for_updates(self, silent: bool = True) -> None:
         if self.update_worker and self.update_worker.isRunning():
             return
+        if not silent:
+            self.lbl_update_msg.setText(f"🔄 Checking GitHub releases (Installed: v{APP_VERSION})...")
+            self.btn_apply_update.setVisible(False)
+            self.update_banner.setVisible(True)
         self.update_worker = UpdateCheckWorker()
         self.update_worker.found_update.connect(lambda info: self._on_update_found(info, silent=silent))
         if not silent:
-            self.update_worker.up_to_date.connect(
-                lambda: QMessageBox.information(self, "Updates", f"You are already on the latest version (v{APP_VERSION}).")
-            )
+            self.update_worker.up_to_date.connect(self._on_up_to_date_manual)
         self.update_worker.start()
+
+    def _on_up_to_date_manual(self) -> None:
+        self.lbl_update_msg.setText(f"✅ You are already on the latest version (v{APP_VERSION}).")
+        self.btn_apply_update.setVisible(False)
+        self.update_banner.setVisible(True)
+        QTimer.singleShot(3500, lambda: self.update_banner.setVisible(False) if not self.pending_update else None)
 
     def _on_update_found(self, info: WinUpdateInfo, silent: bool) -> None:
         self.pending_update = info
-        self.lbl_update_msg.setText(f"🔔 Update Available: {info.title} (v{info.latest_version}) — {info.notes[:90]}")
+        self.btn_apply_update.setVisible(True)
+        self.lbl_update_msg.setText(f"🔔 You are using an old version (v{APP_VERSION}) — Update to v{info.latest_version} ready!")
         self.update_banner.setVisible(True)
-        if not silent:
-            ans = QMessageBox.question(
-                self,
-                "Update Available",
-                f"{info.title} (v{info.latest_version}) is available!\n\n{info.notes}\n\nDownload and apply update now?",
-            )
-            if ans == QMessageBox.StandardButton.Yes:
-                self.apply_pending_update()
+        ans = QMessageBox.question(
+            self,
+            "You Are Using an Old Version — Update Available",
+            f"You are currently on v{APP_VERSION}.\n{info.title} (v{info.latest_version}) is now available!\n\n{info.notes}\n\nUpdate automatically right now?",
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            self.apply_pending_update()
 
     def apply_pending_update(self) -> None:
         if not self.pending_update:
@@ -1004,16 +1156,13 @@ class MainWindow(QMainWindow):
 
     def _on_voice_command_heard(self, ok: bool, txt: str) -> None:
         if not ok:
-            if self.btn_ai_listen.isChecked():
-                self.lbl_ai_advice.setText("🎙️ Live Mic active (waiting for voice command...)")
-                QTimer.singleShot(350, self.start_voice_command_listen)
-            else:
-                self.btn_ai_listen.setText("🎙️ Live Mic: OFF")
-                self.lbl_ai_advice.setText(f"🤖 Mic note: {txt}")
+            self.btn_ai_listen.setChecked(False)
+            self.btn_ai_listen.setText("🎙️ Live Mic: OFF")
+            self.lbl_ai_advice.setText(f"🤖 {txt}")
             return
         self._handle_ai_user_query(txt)
         if self.btn_ai_listen.isChecked():
-            QTimer.singleShot(1100, self.start_voice_command_listen)
+            QTimer.singleShot(1800, self.start_voice_command_listen)
 
     def _refresh_ai_screen_advice(self, speak: bool = False) -> None:
         advice = analyze_in_app_screen(self.stack.currentIndex(), self.current_scan, self.ai_memory)
@@ -1243,10 +1392,12 @@ class MainWindow(QMainWindow):
         if row < 0 or row >= len(self.filtered_table_items):
             self.current_preview_item = None
             self.btn_open_external.setEnabled(False)
+            self.btn_fullscreen_photo.setVisible(False)
             return
         item = self.filtered_table_items[row]
         self.current_preview_item = item
         self.btn_open_external.setEnabled(True)
+        self.btn_fullscreen_photo.setVisible(item.category == FileCategory.PHOTOS)
         social_tag = f" ({item.social_source})" if item.social_source else ""
         self.lbl_preview_meta.setText(
             f"Name: {item.name}\nCategory: {item.category.value}{social_tag}\n"
@@ -1343,6 +1494,109 @@ class MainWindow(QMainWindow):
     def _seek_media(self, pos: int) -> None:
         if self.media_player:
             self.media_player.setPosition(pos)
+
+    def _open_fullscreen_photo(self) -> None:
+        item = self.current_preview_item
+        if not item or item.category != FileCategory.PHOTOS:
+            return
+        local = self.engine.ensure_preview_file(item)
+        if not local or not os.path.exists(local):
+            return
+        pix = QPixmap(local)
+        if pix.isNull():
+            return
+
+        def step_photo(delta: int) -> tuple[QPixmap, str] | None:
+            self._step_preview(delta)
+            nxt = self.current_preview_item
+            if not nxt or nxt.category != FileCategory.PHOTOS:
+                return None
+            p2 = self.engine.ensure_preview_file(nxt)
+            if p2 and os.path.exists(p2):
+                px2 = QPixmap(p2)
+                if not px2.isNull():
+                    return px2, nxt.name
+            return None
+
+        dlg = FullscreenPhotoDialog(pix, item.name, step_cb=step_photo, parent=self)
+        dlg.exec()
+
+    def open_upi_protector_dialog(self) -> None:
+        suspicious_count = 0
+        if self.current_scan:
+            suspicious_count = sum(
+                1 for f in self.current_scan.files
+                if f.category == FileCategory.APKS or f.extension.lower() in {".exe", ".bat", ".vbs"}
+            )
+        QMessageBox.information(
+            self,
+            "💳 UPI Protector — Payment Shield",
+            "S.D.PHONE CLEANER Payment Shield Status: ACTIVE\n\n"
+            "• Protects Google Pay (GPay), PhonePe, Paytm, BHIM UPI & Amazon Pay links.\n"
+            f"• Scanned Installer Risks Detected: {suspicious_count} item(s).\n"
+            "• Use '🛡️ Scan Risky APKs/EXEs' in System Boost & Risks to inspect installers before payment.",
+        )
+
+    def open_backup_vault_dialog(self) -> None:
+        entries = self.engine.list_backup_vault()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("♻️ Recent Deleted & Backup Vault")
+        dlg.resize(680, 460)
+        lay = QVBoxLayout(dlg)
+        info = QLabel(
+            f"{len(entries)} recoverable item(s) saved before deletion. "
+            "Select an item to Restore to its original folder or Erase permanently."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet("font-weight: 700; color: #0B57D0;")
+        lay.addWidget(info)
+
+        tbl = QTableWidget(len(entries), 4)
+        tbl.setHorizontalHeaderLabels(["Name", "Category", "Size", "Deleted At"])
+        tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for r, e in enumerate(entries):
+            tbl.setItem(r, 0, QTableWidgetItem(str(e.get("name", ""))))
+            tbl.setItem(r, 1, QTableWidgetItem(str(e.get("category", ""))))
+            tbl.setItem(r, 2, QTableWidgetItem(format_bytes(int(e.get("size_bytes", 0)))))
+            tbl.setItem(r, 3, QTableWidgetItem(str(e.get("deleted_at", ""))))
+        lay.addWidget(tbl, 1)
+
+        btns = QHBoxLayout()
+        btn_restore = QPushButton("♻️ Restore Selected")
+        btn_restore.setObjectName("PrimaryBtn")
+        btn_erase = QPushButton("🗑️ Erase Selected")
+        btn_erase.setObjectName("DangerBtn")
+        btn_close = QPushButton("Close")
+        btn_close.clicked.connect(dlg.accept)
+
+        def do_restore() -> None:
+            row = tbl.currentRow()
+            if row < 0 or row >= len(entries):
+                return
+            ok, msg = self.engine.restore_backup_item(str(entries[row]["id"]))
+            QMessageBox.information(dlg, "Restore Backup", msg)
+            if ok:
+                dlg.accept()
+                if self.targets:
+                    self.start_scan()
+
+        def do_erase() -> None:
+            row = tbl.currentRow()
+            if row < 0 or row >= len(entries):
+                return
+            self.engine.delete_backup_item(str(entries[row]["id"]))
+            dlg.accept()
+            self.open_backup_vault_dialog()
+
+        btn_restore.clicked.connect(do_restore)
+        btn_erase.clicked.connect(do_erase)
+        btns.addWidget(btn_restore)
+        btns.addWidget(btn_erase)
+        btns.addStretch()
+        btns.addWidget(btn_close)
+        lay.addLayout(btns)
+        dlg.exec()
 
     def _open_selected_externally(self) -> None:
         item = self.current_preview_item

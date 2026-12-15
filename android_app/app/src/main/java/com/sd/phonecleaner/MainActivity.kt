@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.media.MediaPlayer
 import android.net.Uri
@@ -28,12 +29,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -57,6 +63,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -73,6 +81,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -267,11 +277,15 @@ fun SDPhoneCleanerApp() {
     var showToolsEditor by remember { mutableStateOf(false) }
     var showMedicalDialog by remember { mutableStateOf(false) }
     var showAppLockDialog by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
+    var backupItems by remember { mutableStateOf<List<BackupDeletedItem>>(emptyList()) }
+    var pendingMediaBackups by remember { mutableStateOf<List<BackupDeletedItem>>(emptyList()) }
     var aiState by remember { mutableStateOf(loadAiBrainState(context)) }
     var showAiDialog by remember { mutableStateOf(!aiState.signedIn) }
 
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var checkingUpdate by remember { mutableStateOf(false) }
     var updateCheckMessage by remember { mutableStateOf<String?>(null) }
 
     var ttsReady by remember { mutableStateOf(false) }
@@ -340,8 +354,8 @@ fun SDPhoneCleanerApp() {
         val who = if (st.userName.isNotBlank()) " ${st.userName}" else ""
         return when (st.languageCode) {
             "bn" -> {
-                val g = mapOf("morning" to "সুপ্রভাত", "afternoon" to "শুভ অপরাহ্ণ", "evening" to "শুভ সন্ধ্যা", "night" to "শুভ রাত্রি")[slot]!!
-                "$g$who! আমি আপনার এস ডি এআই ভয়েস অ্যাসিস্ট্যান্ট।"
+                val g = mapOf("morning" to "শুভ সকাল", "afternoon" to "শুভ দুপুর", "evening" to "শুভ সন্ধ্যা", "night" to "শুভ রাত্রি")[slot]!!
+                "$g$who! আমি আপনার এস ডি এআই অ্যাসিস্ট্যান্ট।"
             }
             "hi" -> {
                 val g = mapOf("morning" to "सुप्रभात", "afternoon" to "शुभ दोपहर", "evening" to "शुभ संध्या", "night" to "शुभ रात्रि")[slot]!!
@@ -369,6 +383,9 @@ fun SDPhoneCleanerApp() {
     var liveMicOn by remember { mutableStateOf(false) }
     var micListeningNow by remember { mutableStateOf(false) }
     var lastHeardText by remember { mutableStateOf<String?>(null) }
+    var requestSmartScanTick by remember { mutableStateOf(0) }
+    var requestOptimiseTick by remember { mutableStateOf(0) }
+    var requestHackScanTick by remember { mutableStateOf(0) }
 
     val speechRecognizer = remember {
         try {
@@ -407,6 +424,21 @@ fun SDPhoneCleanerApp() {
             "weather" in spoken || "news" in spoken || "cricket" in spoken || "youtube" in spoken || "আবহাওয়া" in spoken || "খবর" in spoken -> {
                 if (lang == "bn") "দুঃখিত, আমি কেবল S.D.PHONE CLEANER অ্যাপের ভেতরের স্ক্রিন দেখতে ও সাহায্য করতে পারি—বাইরের তথ্যের অ্যাক্সেস আমার নেই।"
                 else "Sorry, I can only inspect files and tools inside S.D.PHONE CLEANER — I don't have access outside this app."
+            }
+            "hack" in spoken || "spy" in spoken || "হ্যাক" in spoken || "নিরাপদ" in spoken -> {
+                requestHackScanTick++
+                if (lang == "bn") "আমি এখনই আপনার ফোনের সব ইনস্টল করা অ্যাপ ও আননোন সোর্স স্ক্যান করে দেখছি..."
+                else "Scanning installed apps, sideloaded APKs, and screen-overlay permissions now..."
+            }
+            "optimise" in spoken || "optimize" in spoken || "অপ্টিমাইজ" in spoken -> {
+                requestOptimiseTick++
+                if (lang == "bn") "হ্যাঁ, এখনই ফোন অপ্টিমাইজ ও মেমোরি স্ক্যান শুরু করছি।"
+                else "Starting optimisation and smart storage scan for you right now."
+            }
+            "scan" in spoken || "স্ক্যান" in spoken -> {
+                requestSmartScanTick++
+                if (lang == "bn") "স্মার্ট স্ক্যান শুরু করছি—এক মুহূর্ত অপেক্ষা করুন।"
+                else "Running Smart Scan across Photos, Videos, APKs, and Social folders now."
             }
             "dup" in spoken || "similar" in spoken || "ডুপ্লিকেট" in spoken -> {
                 subRoute = ActiveRoute.Home; bottomTab = 2
@@ -451,13 +483,46 @@ fun SDPhoneCleanerApp() {
                 if (lang == "bn") "হ্যাঁ, আমি আপনার কথা স্পষ্ট শুনতে পাচ্ছি! বলুন, ফটো, ভিডিও, ডুপ্লিকেট বা ব্যাটারির কী চেক করে দেব?"
                 else "Yes, I hear you clearly! Ask me how many photos, duplicates, or battery health you want to check."
             }
-            "virus" in spoken || "risk" in spoken || "pay" in spoken -> {
+            "theft" in spoken || "alarm" in spoken || "চুরি" in spoken -> {
+                subRoute = ActiveRoute.Theft
+                if (lang == "bn") "থেফট প্রোটেকশন ও চার্জার অ্যালার্ম খুলে দিচ্ছি।" else "Opening Theft Protection alarm."
+            }
+            "pay" in spoken || "upi" in spoken || "gpay" in spoken || "amazon" in spoken || "পেমেন্ট" in spoken -> {
+                subRoute = ActiveRoute.Payment
+                if (lang == "bn") "পেমেন্ট প্রোটেকশন সিকিউরিটি চেক খুলে দিচ্ছি।" else "Opening Payment Protection security verifier."
+            }
+            "data" in spoken || "ডেটা" in spoken -> {
+                subRoute = ActiveRoute.DataUsage
+                if (lang == "bn") "ডেটা ইউজেস মনিটর খুলে দিচ্ছি।" else "Opening Data Usage monitor."
+            }
+            "trinity" in spoken || "engine" in spoken -> {
+                subRoute = ActiveRoute.Engine
+                if (lang == "bn") "ট্রিনিটি এসডি ইঞ্জিন খুলে দিচ্ছি।" else "Opening Trinity SD Engine."
+            }
+            "lock" in spoken || "লক" in spoken -> {
+                showAppLockDialog = true
+                if (lang == "bn") "অ্যাপ লক ও পিন সেটিংস খুলছি।" else "Opening App Lock."
+            }
+            "med" in spoken || "মেডিকেল" in spoken -> {
+                showMedicalDialog = true
+                if (lang == "bn") "ইমার্জেন্সি মেডিকেল ইনফো কার্ড খুলছি।" else "Opening Medical Info card."
+            }
+            "util" in spoken || "tool" in spoken || "clon" in spoken || "kid" in spoken -> {
+                subRoute = ActiveRoute.Home; bottomTab = 3
+                if (lang == "bn") "সব ইউটিলিটিস (অ্যাপ ক্লোনার, কিডস স্পেস, অল অ্যাপস) খুলে দিচ্ছি।" else "Opening all Utilities including App Cloner, Kids Space, and All Apps."
+            }
+            "virus" in spoken || "risk" in spoken -> {
                 subRoute = ActiveRoute.Viruses
-                if (lang == "bn") "সিকিউরিটি স্ক্যানার খুলে দিচ্ছি।" else "Opening Virus and Risk Scanner."
+                if (lang == "bn") "সিকিউরিটি ও রিস্ক স্ক্যানার খুলে দিচ্ছি।" else "Opening Virus and Risk Scanner."
             }
             "boost" in spoken || "ram" in spoken -> {
                 subRoute = ActiveRoute.Boost
                 if (lang == "bn") "সিস্টেম বুস্ট ও র‍্যাম অপ্টিমাইজার খুলে দিচ্ছি।" else "Opening System Boost."
+            }
+            "backup" in spoken || "restore" in spoken || "deleted" in spoken || "ব্যাকআপ" in spoken || "রিসেন্ট" in spoken || "রিস্টোর" in spoken -> {
+                showBackupDialog = true
+                if (lang == "bn") "রিসেন্ট ডিলিটেড ও ব্যাকআপ ভল্ট খুলে দিচ্ছি—এখান থেকে ডিলিট করা ফটো-ভিডিও রিস্টোর করতে পারবেন।"
+                else "Opening Recent Deleted & Backup Vault to restore deleted photos, videos, and files."
             }
             else -> {
                 if (lang == "bn") "আমি কেবল অ্যাপের ভেতরের স্টোরেজ ও টুলস নিয়ে সাহায্য করতে পারি। জানতে চাইলে বলুন—কতগুলো ফটো আছে, ডুপ্লিকেট দেখাও, ব্যাটারি চেক করো বা বাংলায় বলো।"
@@ -509,29 +574,21 @@ fun SDPhoneCleanerApp() {
                 override fun onEndOfSpeech() { micListeningNow = false }
                 override fun onError(error: Int) {
                     micListeningNow = false
-                    if (liveMicOn && aiState.aiEnabled) {
-                        scope.launch {
-                            delay(550)
-                            if (liveMicOn && aiState.aiEnabled) startInlineListening()
-                        }
-                    }
+                    liveMicOn = false
                 }
                 override fun onResults(results: Bundle?) {
                     micListeningNow = false
+                    liveMicOn = false
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
                     if (spoken.isNotBlank()) {
                         lastHeardText = spoken
                         speakAi(handleVoiceInput(spoken))
-                    } else if (liveMicOn && aiState.aiEnabled) {
-                        scope.launch {
-                            delay(400)
-                            if (liveMicOn && aiState.aiEnabled) startInlineListening()
-                        }
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
+            try { tts.stop() } catch (_: Exception) {}
             sr.startListening(intent)
         } catch (_: Exception) {
             micListeningNow = false
@@ -557,21 +614,7 @@ fun SDPhoneCleanerApp() {
         }
     }
 
-    DisposableEffect(ttsReady) {
-        if (ttsReady) {
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onError(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) {
-                    if (liveMicOn && aiState.aiEnabled) {
-                        scope.launch {
-                            delay(250)
-                            if (liveMicOn && aiState.aiEnabled) startInlineListening()
-                        }
-                    }
-                }
-            })
-        }
+    DisposableEffect(Unit) {
         onDispose {
             liveMicOn = false
             try { speechRecognizer?.cancel(); speechRecognizer?.destroy() } catch (_: Exception) {}
@@ -594,6 +637,7 @@ fun SDPhoneCleanerApp() {
     }
 
     LaunchedEffect(Unit) {
+        backupItems = loadBackupVaultItems(context)
         val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         if (upd != null) {
             availableUpdate = upd
@@ -604,6 +648,8 @@ fun SDPhoneCleanerApp() {
     val deleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { res ->
+        val staged = pendingMediaBackups
+        pendingMediaBackups = emptyList()
         if (res.resultCode == Activity.RESULT_OK) {
             val removedBytes = itemsList.filter { it.uri in selectedUris }.sumOf { it.sizeBytes }
             totalFreedSession += removedBytes
@@ -611,14 +657,22 @@ fun SDPhoneCleanerApp() {
             dupGroups = rebuildDupGroupsAfterDelete(dupGroups, selectedUris)
             selectedUris = emptySet()
             deviceSpace = readDeviceSpace(context)
-            scanStatus = "Cleaned ${formatBytes(removedBytes)}"
+            scanStatus = "Cleaned ${formatBytes(removedBytes)} • Saved to Backup Vault"
+            scope.launch {
+                if (staged.isNotEmpty()) {
+                    commitBackupItems(context, staged)
+                    backupItems = loadBackupVaultItems(context)
+                }
+            }
             val nextAi = aiState.copy(
                 lifetimeFreedBytes = aiState.lifetimeFreedBytes + removedBytes,
                 sessionCount = aiState.sessionCount + 1
             )
             aiState = nextAi
             saveAiBrainState(context, nextAi)
-            speakAi("Cleanup complete! Freed ${formatBytes(removedBytes)} safely.", nextAi)
+            speakAi("Cleanup complete! Freed ${formatBytes(removedBytes)} and backed up to Recent Deleted.", nextAi)
+        } else if (staged.isNotEmpty()) {
+            scope.launch { discardBackupItems(context, staged) }
         }
     }
 
@@ -665,20 +719,40 @@ fun SDPhoneCleanerApp() {
         }
     }
 
-    val mediaPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    fun runDirectScan() {
+        if (scanning) return
         scope.launch {
             scanning = true
             scanStatus = "Scanning Photos, Videos, APKs & Social media..."
-            val media = scanMediaStore(context)
-            val merged = (itemsList + media).distinctBy { it.uri.toString() }.sortedByDescending { it.sizeBytes }
-            itemsList = merged
-            scanStatus = "Matching exact & visually similar duplicates..."
-            dupGroups = findAllDuplicates(context, merged)
-            deviceSpace = readDeviceSpace(context)
-            scanning = false
-            scanStatus = "Analyzed ${merged.size} files • ${dupGroups.size} duplicate group(s)"
+            try {
+                val media = scanMediaStore(context)
+                val merged = (itemsList + media).distinctBy { it.uri.toString() }.sortedByDescending { it.sizeBytes }
+                itemsList = merged
+                scanStatus = "Matching exact & visually similar duplicates..."
+                dupGroups = findAllDuplicates(context, merged)
+                deviceSpace = readDeviceSpace(context)
+                scanStatus = if (merged.isEmpty()) {
+                    "No media found — tap Data -> Pick Folder or check Media Permission."
+                } else {
+                    "Analyzed ${merged.size} files • ${dupGroups.size} duplicate group(s)"
+                }
+            } catch (e: Exception) {
+                scanStatus = "Scan error: ${e.message?.take(45) ?: "Please retry"}"
+            } finally {
+                scanning = false
+            }
+        }
+    }
+
+    val mediaPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val anyGranted = grants.values.any { it }
+        if (anyGranted) {
+            runDirectScan()
+        } else {
+            Toast.makeText(context, "Please allow Photos/Videos permission or use Pick Folder", Toast.LENGTH_LONG).show()
+            scanStatus = "Media permission needed — allow in App Info or tap Data > Pick Folder"
         }
     }
 
@@ -692,7 +766,55 @@ fun SDPhoneCleanerApp() {
         } else {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        mediaPermLauncher.launch(perms)
+        val alreadyGranted = perms.any { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        if (alreadyGranted) {
+            runDirectScan()
+        } else {
+            mediaPermLauncher.launch(perms)
+        }
+    }
+
+    LaunchedEffect(requestSmartScanTick) {
+        if (requestSmartScanTick > 0) triggerSmartScan()
+    }
+
+    LaunchedEffect(requestOptimiseTick) {
+        if (requestOptimiseTick > 0) {
+            optimising = true
+            scanStatus = "Optimising RAM & scanning storage..."
+            try {
+                System.gc()
+                delay(600)
+            } finally {
+                optimising = false
+            }
+            triggerSmartScan()
+        }
+    }
+
+    LaunchedEffect(requestHackScanTick) {
+        if (requestHackScanTick > 0) {
+            val apps = withContext(Dispatchers.IO) { scanInstalledApps(context) }
+            val sideloaded = apps.filter { !it.isSystem && it.installerSource == "Sideloaded / Unknown" }
+            val overlay = apps.filter { !it.isSystem && "Screen Overlay" in it.sensitivePermissions }
+            subRoute = ActiveRoute.Viruses
+            val msg = if (sideloaded.isNotEmpty() || overlay.isNotEmpty()) {
+                val sampleNames = sideloaded.take(3).joinToString(", ") { it.label }
+                if (aiState.languageCode == "bn") {
+                    "সতর্কতা! ${sideloaded.size}টি আননোন সোর্স অ্যাপ ${if (sampleNames.isNotBlank()) "($sampleNames)" else ""} ও ${overlay.size}টি স্ক্রিন-ওভারলে অ্যাপ পাওয়া গেছে। রিস্ক স্ক্রিনে রিভিউ করে আনইনস্টল করুন।"
+                } else {
+                    "Security alert: found ${sideloaded.size} sideloaded APK(s) and ${overlay.size} overlay-capable app(s). Review them on Viruses & Risks now."
+                }
+            } else {
+                if (aiState.languageCode == "bn") {
+                    "আমি সব ইনস্টল করা অ্যাপ পরীক্ষা করেছি—কোনো সন্দেহজনক আননোন সোর্স বা গোপন ওভারলে অ্যাপ পাওয়া যায়নি। আপনার ফোন নিরাপদ রয়েছে।"
+                } else {
+                    "All installed apps look safe — zero unknown sideloaded APKs or suspicious screen-overlay threats detected."
+                }
+            }
+            lastHeardText = msg
+            speakAi(msg)
+        }
     }
 
     fun openTool(tool: ToolId) {
@@ -703,6 +825,7 @@ fun SDPhoneCleanerApp() {
                 subRoute = ActiveRoute.Home
                 bottomTab = 2
             }
+            ToolId.RECENT_DELETED -> showBackupDialog = true
             ToolId.THEFT_PROTECTION -> subRoute = ActiveRoute.Theft
             ToolId.SD_ENGINE -> subRoute = ActiveRoute.Engine
             ToolId.PAYMENT_PROTECTION -> subRoute = ActiveRoute.Payment
@@ -758,15 +881,17 @@ fun SDPhoneCleanerApp() {
                             Icon(Icons.Rounded.RecordVoiceOver, contentDescription = "AI Voice & Account", tint = Color.White)
                         }
                         IconButton(onClick = {
+                            checkingUpdate = true
+                            updateCheckMessage = "🔄 Checking for updates..."
                             scope.launch {
-                                updateCheckMessage = "Checking for updates..."
                                 val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                                checkingUpdate = false
                                 if (upd != null) {
                                     availableUpdate = upd
-                                    updateCheckMessage = null
+                                    updateCheckMessage = "🔔 New update available: ${upd.title}"
                                     showUpdateDialog = true
                                 } else {
-                                    updateCheckMessage = "Already up to date (v${BuildConfig.VERSION_NAME})"
+                                    updateCheckMessage = "✅ Already up to date (v${BuildConfig.VERSION_NAME})"
                                 }
                             }
                         }) {
@@ -972,6 +1097,57 @@ fun SDPhoneCleanerApp() {
             }
             }
         }
+
+        LaunchedEffect(updateCheckMessage) {
+            val msg = updateCheckMessage
+            if (!msg.isNullOrBlank() && !msg.startsWith("🔔") && !msg.startsWith("🔄")) {
+                delay(3500)
+                if (updateCheckMessage == msg) {
+                    updateCheckMessage = null
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !updateCheckMessage.isNullOrBlank(),
+            enter = fadeIn(tween(220)) + slideInVertically { -it / 2 },
+            exit = fadeOut(tween(350)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 68.dp, start = 16.dp, end = 16.dp)
+        ) {
+            Surface(
+                color = if (availableUpdate != null) Color(0xD9065F46) else Color(0xD6061A40),
+                shape = RoundedCornerShape(999.dp),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .border(1.2.dp, Color(0xFF38BDF8).copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                    .clickable {
+                        if (availableUpdate != null) showUpdateDialog = true
+                        else updateCheckMessage = null
+                    }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = Color(0xFF7DD3FC),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        updateCheckMessage ?: "",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
     }
 
     if (showAiDialog) {
@@ -1015,27 +1191,101 @@ fun SDPhoneCleanerApp() {
         )
     }
 
-    if (showUpdateDialog && availableUpdate != null) {
-        val upd = availableUpdate!!
+    if (showBackupDialog) {
+        RecentDeletedBackupDialog(
+            context = context,
+            items = backupItems,
+            onRestore = { entry ->
+                scope.launch {
+                    val (ok, msg) = restoreBackupVaultItem(context, entry)
+                    backupItems = loadBackupVaultItems(context)
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (ok) runDirectScan()
+                }
+            },
+            onErase = { entry ->
+                scope.launch {
+                    backupItems = deleteBackupVaultItem(context, entry)
+                }
+            },
+            onClearAll = {
+                scope.launch {
+                    backupItems = clearBackupVault(context)
+                }
+            },
+            onDismiss = { showBackupDialog = false }
+        )
+    }
+
+    if (showUpdateDialog) {
+        val upd = availableUpdate
         AlertDialog(
-            onDismissRequest = { showUpdateDialog = false },
+            onDismissRequest = {
+                if (!checkingUpdate) showUpdateDialog = false
+            },
             containerColor = Color.White,
             icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(34.dp)) },
-            title = { Text("New Update Available!", color = DeepBlue, fontWeight = FontWeight.ExtraBold) },
-            text = { Text("${upd.title}\n\nTap Download to install the latest S.D.PHONE CLEANER update.", fontSize = 13.sp, color = Color(0xFF334155)) },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                    onClick = {
-                        showUpdateDialog = false
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl)))
-                        } catch (_: Exception) {
-                        }
-                    }
-                ) { Text("Download Update") }
+            title = {
+                Text(
+                    when {
+                        checkingUpdate -> "Checking for Updates..."
+                        upd != null -> "You Are Using an Old Version"
+                        else -> "Software Version Status"
+                    },
+                    color = DeepBlue,
+                    fontWeight = FontWeight.ExtraBold
+                )
             },
-            dismissButton = { TextButton(onClick = { showUpdateDialog = false }) { Text("Later") } }
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (checkingUpdate) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            "Checking GitHub releases for S.D.PHONE CLEANER v${BuildConfig.VERSION_NAME}...",
+                            fontSize = 13.sp,
+                            color = Color(0xFF334155)
+                        )
+                    } else if (upd != null) {
+                        Text(
+                            "Installed: v${BuildConfig.VERSION_NAME} (Build #${BuildConfig.CI_BUILD_NUMBER})\nNew: ${upd.title}\n\nTap Download to upgrade right now.",
+                            fontSize = 13.sp,
+                            color = Color(0xFF334155)
+                        )
+                    } else {
+                        Text(
+                            "✅ You are already on the latest version!\n\nInstalled: v${BuildConfig.VERSION_NAME} (Build #${BuildConfig.CI_BUILD_NUMBER})",
+                            fontSize = 13.sp,
+                            color = Color(0xFF065F46),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (!checkingUpdate && upd != null) {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                        onClick = {
+                            showUpdateDialog = false
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl)))
+                            } catch (_: Exception) {
+                            }
+                        }
+                    ) { Text("Download Update") }
+                } else if (!checkingUpdate) {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                        onClick = { showUpdateDialog = false }
+                    ) { Text("OK") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    checkingUpdate = false
+                    showUpdateDialog = false
+                }) { Text(if (checkingUpdate) "Hide" else "Close") }
+            }
         )
     }
 
@@ -1059,7 +1309,7 @@ fun SDPhoneCleanerApp() {
             text = {
                 Column {
                     Text(
-                        "Review selected files before deleting:\n${selectedUris.size} item(s) • Total ${formatBytes(selectedTotal)}",
+                        "Review selected files before deleting:\n${selectedUris.size} item(s) • Total ${formatBytes(selectedTotal)}\n♻️ Recoverable backup copy is saved automatically in Recent Deleted & Backup Vault (up to 64 MB/file).",
                         fontSize = 13.sp,
                         color = Color(0xFF334155)
                     )
@@ -1085,33 +1335,45 @@ fun SDPhoneCleanerApp() {
                     onClick = {
                         showPermissionDialog = false
                         val targets = selectedUris.toList()
+                        val selectedItems = itemsList.filter { it.uri in selectedUris }
                         val mediaUris = targets.filter { it.authority == MediaStore.AUTHORITY }
                         val docUris = targets.filterNot { it.authority == MediaStore.AUTHORITY }
 
                         if (docUris.isNotEmpty()) {
+                            val docItems = selectedItems.filter { it.uri in docUris }
                             scope.launch {
+                                val docStaged = stageBackupCopiesForItems(context, docItems)
                                 val deletedDocs = withContext(Dispatchers.IO) {
                                     docUris.filter { u ->
                                         DocumentFile.fromSingleUri(context, u)?.delete() == true
                                     }.toSet()
                                 }
                                 if (deletedDocs.isNotEmpty()) {
+                                    val keptBackups = docStaged.filter { b -> docItems.any { it.uri in deletedDocs && it.name == b.name } }
+                                    commitBackupItems(context, keptBackups)
+                                    discardBackupItems(context, docStaged - keptBackups.toSet())
+                                    backupItems = loadBackupVaultItems(context)
                                     val freed = itemsList.filter { it.uri in deletedDocs }.sumOf { it.sizeBytes }
                                     totalFreedSession += freed
                                     itemsList = itemsList.filterNot { it.uri in deletedDocs }
                                     dupGroups = rebuildDupGroupsAfterDelete(dupGroups, deletedDocs)
                                     selectedUris = selectedUris - deletedDocs
                                     deviceSpace = readDeviceSpace(context)
+                                } else {
+                                    discardBackupItems(context, docStaged)
                                 }
                             }
                         }
 
                         if (mediaUris.isNotEmpty()) {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                val pi = MediaStore.createDeleteRequest(context.contentResolver, mediaUris)
-                                deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                            } else {
-                                scope.launch {
+                            val mediaItems = selectedItems.filter { it.uri in mediaUris }
+                            scope.launch {
+                                val staged = stageBackupCopiesForItems(context, mediaItems)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    pendingMediaBackups = staged
+                                    val pi = MediaStore.createDeleteRequest(context.contentResolver, mediaUris)
+                                    deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                                } else {
                                     val deletedMedia = withContext(Dispatchers.IO) {
                                         mediaUris.filter { u ->
                                             try {
@@ -1122,12 +1384,18 @@ fun SDPhoneCleanerApp() {
                                         }.toSet()
                                     }
                                     if (deletedMedia.isNotEmpty()) {
+                                        val keptBackups = staged.filter { b -> mediaItems.any { it.uri in deletedMedia && it.name == b.name } }
+                                        commitBackupItems(context, keptBackups)
+                                        discardBackupItems(context, staged - keptBackups.toSet())
+                                        backupItems = loadBackupVaultItems(context)
                                         val freed = itemsList.filter { it.uri in deletedMedia }.sumOf { it.sizeBytes }
                                         totalFreedSession += freed
                                         itemsList = itemsList.filterNot { it.uri in deletedMedia }
                                         dupGroups = rebuildDupGroupsAfterDelete(dupGroups, deletedMedia)
                                         selectedUris = selectedUris - deletedMedia
                                         deviceSpace = readDeviceSpace(context)
+                                    } else {
+                                        discardBackupItems(context, staged)
                                     }
                                 }
                             }
@@ -1358,7 +1626,7 @@ private fun OverviewHubScreen(
         // 2x2 Core Hub Cards with Pastel Icon Tiles & Micro-Badges
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             HubCard(
-                title = "Storage cleanup",
+                title = "🧹 Storage cleanup",
                 subtitle = "${formatBytes(deviceSpace.usedBytes)} / ${formatBytes(deviceSpace.totalBytes)}",
                 badge = "Fast Clean",
                 icon = Icons.Rounded.CleaningServices,
@@ -1367,8 +1635,8 @@ private fun OverviewHubScreen(
                 onClick = onOpenStorage
             )
             HubCard(
-                title = "Viruses & risks",
-                subtitle = "Scan third-party APKs",
+                title = "🛡️ Viruses & risks",
+                subtitle = "APK & Payment Shield",
                 badge = "Shielded",
                 icon = Icons.Rounded.GppGood,
                 tint = SafeGreen,
@@ -1378,8 +1646,8 @@ private fun OverviewHubScreen(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             HubCard(
-                title = "System boost",
-                subtitle = "Improve RAM & speed",
+                title = "🚀 System boost",
+                subtitle = "Live RAM & Trinity",
                 badge = "Live RAM",
                 icon = Icons.Rounded.RocketLaunch,
                 tint = SkyBlue,
@@ -1387,8 +1655,8 @@ private fun OverviewHubScreen(
                 onClick = onOpenBoost
             )
             HubCard(
-                title = "App management",
-                subtitle = "Data, sources & size",
+                title = "📦 App management",
+                subtitle = "Sources & App Cloner",
                 badge = "Control",
                 icon = Icons.Rounded.Apps,
                 tint = Color(0xFF6366F1),
@@ -1401,10 +1669,10 @@ private fun OverviewHubScreen(
         Text("Media & Social Cleaners", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             listOf(
-                Triple("Photos", "Photos", Icons.Rounded.Image),
-                Triple("Videos", "Videos", Icons.Rounded.PlayCircle),
-                Triple("APKs", "APKs", Icons.Rounded.Android),
-                Triple("WhatsApp", "WhatsApp", Icons.Rounded.Chat)
+                Triple("🖼️ Photos", "Photos", Icons.Rounded.Image),
+                Triple("🎬 Videos", "Videos", Icons.Rounded.PlayCircle),
+                Triple("📦 APKs", "APKs", Icons.Rounded.Android),
+                Triple("💬 Social", "WhatsApp", Icons.Rounded.Chat)
             ).forEach { (title, filter, icon) ->
                 Surface(
                     color = GlassWhite,
@@ -1415,9 +1683,9 @@ private fun OverviewHubScreen(
                         .clickable { onOpenStorageFilter(filter) }
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)) {
-                        Icon(icon, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(20.dp))
+                        Icon(icon, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.height(3.dp))
-                        Text(title, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = DeepBlue, maxLines = 1)
+                        Text(title, fontWeight = FontWeight.Bold, fontSize = 10.5.sp, color = DeepBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1425,7 +1693,7 @@ private fun OverviewHubScreen(
 
         // Tools Section + Edit Button
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text("Tools", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
+            Text("Tools & Protectors (UPI • Backup • Security)", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, color = Color.White)
             Spacer(Modifier.weight(1f))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1531,6 +1799,7 @@ fun ToolIconFor(tool: ToolId): ImageVector {
         ToolId.DATA_USAGE -> Icons.Rounded.DataUsage
         ToolId.BATTERY -> Icons.Rounded.BatteryChargingFull
         ToolId.DEEP_CLEANUP -> Icons.Rounded.CleaningServices
+        ToolId.RECENT_DELETED -> Icons.Rounded.RestoreFromTrash
         ToolId.THEFT_PROTECTION -> Icons.Rounded.Security
         ToolId.SD_ENGINE -> Icons.Rounded.Hub
         ToolId.PAYMENT_PROTECTION -> Icons.Rounded.VerifiedUser
@@ -1560,10 +1829,10 @@ private fun ToolPillCard(tool: ToolId, modifier: Modifier, onClick: () -> Unit) 
     ) {
         Row(Modifier.padding(horizontal = 11.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(SoftBlue),
+                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(SoftBlue),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(ToolIconFor(tool), contentDescription = null, tint = BrandBlue, modifier = Modifier.size(19.dp))
+                Text(tool.emoji, fontSize = 18.sp)
             }
             Spacer(Modifier.width(9.dp))
             Text(tool.title, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFF0F172A), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -1612,7 +1881,11 @@ private fun AllUtilitiesScreen(
                                 .clickable { onOpenTool(t) }
                         ) {
                             Column(Modifier.padding(12.dp)) {
-                                Icon(ToolIconFor(t), contentDescription = null, tint = BrandBlue, modifier = Modifier.size(22.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(t.emoji, fontSize = 19.sp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(ToolIconFor(t), contentDescription = null, tint = BrandBlue, modifier = Modifier.size(17.dp))
+                                }
                                 Spacer(Modifier.height(6.dp))
                                 Text(t.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(t.subtitle, fontSize = 10.5.sp, color = Color(0xFF64748B), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1750,7 +2023,7 @@ private fun ToolsEditorDialog(
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(ToolIconFor(tool), contentDescription = null, tint = BrandBlue, modifier = Modifier.size(20.dp))
+                        Text(tool.emoji, fontSize = 18.sp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(tool.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -1836,6 +2109,116 @@ private fun AppLockDialog(context: Context, onDismiss: () -> Unit) {
 }
 
 @Composable
+private fun RecentDeletedBackupDialog(
+    context: Context,
+    items: List<BackupDeletedItem>,
+    onRestore: (BackupDeletedItem) -> Unit,
+    onErase: (BackupDeletedItem) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val totalBytes = remember(items) { items.sumOf { it.sizeBytes } }
+    val fmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 580.dp)
+                .border(1.5.dp, BorderBlue, RoundedCornerShape(22.dp))
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("♻️ Recent Deleted & Backup Vault", fontWeight = FontWeight.ExtraBold, color = DeepBlue, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = DeepBlue)
+                    }
+                }
+                Surface(color = SoftBlue, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "${items.size} backed-up item(s) • ${formatBytes(totalBytes)} recoverable\nFiles deleted inside S.D.PHONE CLEANER are saved here so you can restore photos, videos, or documents anytime.",
+                        fontSize = 11.5.sp,
+                        color = DeepBlue,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+                if (items.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
+                        Text("No recently deleted backups yet.\nDeleted photos, videos, or files appear here automatically.", fontSize = 12.sp, color = Color(0xFF64748B))
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.weight(1f, fill = false).heightIn(max = 330.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(items, key = { it.id }) { entry ->
+                            Surface(
+                                color = Color(0xFFF8FAFC),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().border(1.dp, BorderBlue, RoundedCornerShape(12.dp))
+                            ) {
+                                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (entry.category == "Photos") {
+                                        val bmp = remember(entry.backupFilePath) {
+                                            try {
+                                                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                                                BitmapFactory.decodeFile(entry.backupFilePath, opts)
+                                            } catch (_: Exception) { null }
+                                        }
+                                        if (bmp != null) {
+                                            Image(
+                                                bitmap = bmp.asImageBitmap(),
+                                                contentDescription = entry.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
+                                            )
+                                        } else {
+                                            Text("🖼️", fontSize = 22.sp)
+                                        }
+                                    } else {
+                                        Text(
+                                            when (entry.category) {
+                                                "Videos" -> "🎬"
+                                                "Audio" -> "🎵"
+                                                else -> "📄"
+                                            },
+                                            fontSize = 22.sp
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(entry.name, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color(0xFF0F172A))
+                                        Text("${entry.category} • ${formatBytes(entry.sizeBytes)} • ${fmt.format(Date(entry.deletedAtMs))}", fontSize = 10.5.sp, color = Color(0xFF64748B))
+                                    }
+                                    TextButton(onClick = { onRestore(entry) }) {
+                                        Text("Restore", fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp, color = SafeGreen)
+                                    }
+                                    IconButton(onClick = { onErase(entry) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Rounded.DeleteForever, contentDescription = "Erase permanently", tint = DangerRed, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (items.isNotEmpty()) {
+                        OutlinedButton(onClick = onClearAll, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp)) {
+                            Text("Clear Vault", color = DangerRed, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Button(onClick = onDismiss, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = BrandBlue), shape = RoundedCornerShape(10.dp)) {
+                        Text("Close")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun FilePreviewDialog(
     item: PhoneItem,
     previewPool: List<PhoneItem> = emptyList(),
@@ -1873,6 +2256,8 @@ private fun FilePreviewDialog(
             Toast.makeText(context, "No viewer app found for ${item.name}", Toast.LENGTH_SHORT).show()
         }
     }
+
+    var fullscreenPhoto by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1921,11 +2306,34 @@ private fun FilePreviewDialog(
                     key(item.uri) {
                         when {
                             isPhoto -> {
-                                ThumbnailPreview(
-                                    uri = item.uri,
-                                    sizePx = 720,
-                                    modifier = Modifier.fillMaxWidth().height(290.dp).clip(RoundedCornerShape(14.dp))
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(290.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { fullscreenPhoto = true }
+                                ) {
+                                    ThumbnailPreview(
+                                        uri = item.uri,
+                                        sizePx = 720,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        color = Color(0xFF061A40).copy(alpha = 0.72f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 8.dp)
+                                    ) {
+                                        Text(
+                                            "🔍 Tap photo to view fullscreen",
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
                             }
 
                             isVideo -> {
@@ -2197,6 +2605,121 @@ private fun FilePreviewDialog(
                     }
                     Button(onClick = onDismiss, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = BrandBlue), shape = RoundedCornerShape(10.dp)) {
                         Text("Close")
+                    }
+                }
+            }
+        }
+    }
+
+    if (fullscreenPhoto && isPhoto) {
+        var zoomScale by remember(item.uri) { mutableStateOf(1f) }
+        var zoomOffset by remember(item.uri) { mutableStateOf(Offset.Zero) }
+        Dialog(
+            onDismissRequest = { fullscreenPhoto = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.97f),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    key(item.uri) {
+                        ThumbnailPreview(
+                            uri = item.uri,
+                            sizePx = 1600,
+                            contentScale = ContentScale.Fit,
+                            highRes = true,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(item.uri) {
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                                        zoomScale = nextScale
+                                        zoomOffset = if (nextScale > 1f) {
+                                            Offset(zoomOffset.x + pan.x, zoomOffset.y + pan.y)
+                                        } else {
+                                            Offset.Zero
+                                        }
+                                    }
+                                }
+                                .clickable {
+                                    if (zoomScale > 1.2f) {
+                                        zoomScale = 1f
+                                        zoomOffset = Offset.Zero
+                                    } else {
+                                        zoomScale = 2.2f
+                                    }
+                                }
+                                .graphicsLayer {
+                                    scaleX = zoomScale
+                                    scaleY = zoomScale
+                                    translationX = zoomOffset.x
+                                    translationY = zoomOffset.y
+                                }
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            item.name,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (canStep) {
+                            Text(
+                                "${curIdx + 1}/${previewPool.size}",
+                                color = Color(0xFF7DD3FC),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(end = 8.dp)
+                            )
+                        }
+                        TextButton(onClick = {
+                            if (zoomScale > 1.2f) { zoomScale = 1f; zoomOffset = Offset.Zero }
+                            else zoomScale = 2.2f
+                        }) {
+                            Text(if (zoomScale > 1.2f) "1x" else "2.2x", color = Color(0xFF38BDF8), fontWeight = FontWeight.ExtraBold)
+                        }
+                        IconButton(onClick = { fullscreenPhoto = false }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Exit Fullscreen", tint = Color.White)
+                        }
+                    }
+                    if (canStep) {
+                        IconButton(
+                            onClick = { onNavigateItem(previewPool[(curIdx - 1 + previewPool.size) % previewPool.size]) },
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 10.dp)
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF061A40).copy(alpha = 0.78f))
+                                .border(1.dp, Color(0xFF7DD3FC), CircleShape)
+                        ) {
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
+                        IconButton(
+                            onClick = { onNavigateItem(previewPool[(curIdx + 1) % previewPool.size]) },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 10.dp)
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF061A40).copy(alpha = 0.78f))
+                                .border(1.dp, Color(0xFF7DD3FC), CircleShape)
+                        ) {
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
                     }
                 }
             }

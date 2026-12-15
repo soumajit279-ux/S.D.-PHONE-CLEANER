@@ -5,6 +5,7 @@ import android.app.AppOpsManager
 import android.app.usage.NetworkStatsManager
 import android.app.usage.StorageStatsManager
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -27,13 +28,17 @@ import android.speech.tts.TextToSpeech
 import android.util.Size
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Calendar
 import java.util.Locale
+import java.util.UUID
 
 data class PhoneItem(
     val uri: Uri,
@@ -110,36 +115,39 @@ data class UpdateInfo(
 
 enum class ToolId(
     val key: String,
+    val emoji: String,
     val title: String,
     val subtitle: String,
     val group: String
 ) {
-    DATA_USAGE("data_usage", "Data usage", "Mobile & Wi-Fi monitor", "Core"),
-    BATTERY("battery", "Battery", "Health & temperature", "Core"),
-    DEEP_CLEANUP("deep_cleanup", "Deep cleanup", "Duplicates & large files", "Core"),
-    THEFT_PROTECTION("theft_protection", "Theft protection", "Anti-theft & lock", "Security"),
-    SD_ENGINE("sd_engine", "SD Engine", "RAM, storage & speed", "Core"),
-    PAYMENT_PROTECTION("payment_protection", "Payment protection", "UPI & Pay app shield", "Security"),
-    APP_LOCK("app_lock", "App Lock", "PIN vault & privacy lock", "Privacy"),
-    PRIVATE_SAFE("private_safe", "Private Safe", "Protected files & vault", "Privacy"),
-    APP_PERMISSIONS("app_permissions", "App permissions", "Camera, Mic & SMS audit", "Privacy"),
-    EMERGENCY_SOS("emergency_sos", "Emergency SOS", "Quick SOS & safety", "Security"),
-    MEDICAL_INFO("medical_info", "Medical info", "Emergency health card", "Security"),
-    INSTALL_SOURCES("install_sources", "Installation sources", "Unknown & store apps", "Security"),
-    RECOVER_SYSTEM("recover_system", "Recover system apps", "Disabled & system apps", "Apps"),
-    APP_CLONER("app_cloner", "App cloner", "Dual apps settings", "Utilities"),
-    MULTIPLE_USERS("multiple_users", "Multiple users", "Device user profiles", "Utilities"),
-    KID_SPACE("kid_space", "Kid Space", "Parental & kid mode", "Utilities"),
-    ALL_APPS("all_apps", "All apps", "Manage installed apps", "Apps")
+    DATA_USAGE("data_usage", "📊", "Data usage", "Mobile & Wi-Fi monitor", "Core"),
+    BATTERY("battery", "🔋", "Battery mAh", "Health & temperature", "Core"),
+    DEEP_CLEANUP("deep_cleanup", "✨", "Deep cleanup", "Duplicates & large files", "Core"),
+    RECENT_DELETED("recent_deleted", "♻️", "Recent Deleted & Backup", "Restore deleted files", "Core"),
+    PAYMENT_PROTECTION("payment_protection", "💳", "UPI Protector", "UPI & Pay app shield", "Security"),
+    THEFT_PROTECTION("theft_protection", "🚨", "Theft Alarm", "Anti-theft & lock", "Security"),
+    SD_ENGINE("sd_engine", "💠", "Trinity Engine", "RAM, storage & speed", "Core"),
+    APP_LOCK("app_lock", "🔒", "App Lock", "PIN vault & privacy lock", "Privacy"),
+    PRIVATE_SAFE("private_safe", "🗂️", "Privacy Safe", "Protected files & vault", "Privacy"),
+    APP_PERMISSIONS("app_permissions", "🛡️", "App permissions", "Camera, Mic & SMS audit", "Privacy"),
+    EMERGENCY_SOS("emergency_sos", "🆘", "Emergency SOS", "Quick SOS & safety", "Security"),
+    MEDICAL_INFO("medical_info", "🩺", "Medical info", "Emergency health card", "Security"),
+    INSTALL_SOURCES("install_sources", "📦", "Install sources", "Unknown & store apps", "Security"),
+    RECOVER_SYSTEM("recover_system", "🔄", "Recover apps", "Disabled & system apps", "Apps"),
+    APP_CLONER("app_cloner", "♊", "App cloner", "Dual apps settings", "Utilities"),
+    MULTIPLE_USERS("multiple_users", "👥", "Multiple users", "Device user profiles", "Utilities"),
+    KID_SPACE("kid_space", "👶", "Kids Space", "Parental & kid mode", "Utilities"),
+    ALL_APPS("all_apps", "📱", "All apps", "Manage installed apps", "Apps")
 }
 
 val DEFAULT_PINNED_TOOLS = listOf(
     ToolId.DATA_USAGE,
     ToolId.BATTERY,
     ToolId.DEEP_CLEANUP,
+    ToolId.PAYMENT_PROTECTION,
+    ToolId.RECENT_DELETED,
     ToolId.THEFT_PROTECTION,
     ToolId.SD_ENGINE,
-    ToolId.PAYMENT_PROTECTION,
     ToolId.APP_LOCK,
     ToolId.PRIVATE_SAFE,
     ToolId.APP_PERMISSIONS,
@@ -148,12 +156,11 @@ val DEFAULT_PINNED_TOOLS = listOf(
     ToolId.INSTALL_SOURCES,
     ToolId.RECOVER_SYSTEM,
     ToolId.APP_CLONER,
-    ToolId.MULTIPLE_USERS,
     ToolId.KID_SPACE
 )
 
 private const val PREFS_NAME = "sd_cleaner_prefs"
-private const val KEY_PINNED_TOOLS = "pinned_tools_v2"
+private const val KEY_PINNED_TOOLS = "pinned_tools_v3"
 private const val KEY_PROTECTED_UPI = "protected_upi"
 private const val KEY_APP_PIN = "vault_pin"
 private const val KEY_MED_NAME = "med_name"
@@ -755,30 +762,35 @@ suspend fun scanMediaStore(context: Context): List<PhoneItem> = withContext(Disp
     }
 
     for ((uri, cat) in collections) {
-        context.contentResolver.query(uri, baseProj, null, null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
-            val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-            val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-            val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-            val modCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
-            val relCol = if (relColName != null) c.getColumnIndex(relColName) else -1
-            while (c.moveToNext()) {
-                val itemUri = ContentUris.withAppendedId(uri, c.getLong(idCol))
-                if (seen.add(itemUri.toString())) {
-                    val name = c.getString(nameCol) ?: "file"
-                    val rel = if (relCol >= 0) (c.getString(relCol) ?: "") else ""
-                    out.add(
-                        PhoneItem(
-                            uri = itemUri,
-                            name = name,
-                            category = cat,
-                            sizeBytes = c.getLong(sizeCol),
-                            modifiedSec = c.getLong(modCol),
-                            relPath = rel,
-                            socialSource = detectSocialSource(name, rel)
+        try {
+            context.contentResolver.query(uri, baseProj, null, null, "${MediaStore.MediaColumns.SIZE} DESC")?.use { c ->
+                val idCol = c.getColumnIndex(MediaStore.MediaColumns._ID)
+                val nameCol = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val sizeCol = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val modCol = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                val relCol = if (relColName != null) c.getColumnIndex(relColName) else -1
+                if (idCol < 0 || nameCol < 0 || sizeCol < 0) return@use
+                while (c.moveToNext()) {
+                    val itemUri = ContentUris.withAppendedId(uri, c.getLong(idCol))
+                    if (seen.add(itemUri.toString())) {
+                        val name = c.getString(nameCol) ?: "file"
+                        val rel = if (relCol >= 0) (c.getString(relCol) ?: "") else ""
+                        val modSec = if (modCol >= 0) c.getLong(modCol) else 0L
+                        out.add(
+                            PhoneItem(
+                                uri = itemUri,
+                                name = name,
+                                category = cat,
+                                sizeBytes = c.getLong(sizeCol),
+                                modifiedSec = modSec,
+                                relPath = rel,
+                                socialSource = detectSocialSource(name, rel)
+                            )
                         )
-                    )
+                    }
                 }
             }
+        } catch (_: Exception) {
         }
     }
     try {
@@ -1004,5 +1016,209 @@ suspend fun checkLatestRelease(
         )
     } catch (_: Exception) {
         null
+    }
+}
+
+data class BackupDeletedItem(
+    val id: String,
+    val name: String,
+    val category: String,
+    val sizeBytes: Long,
+    val backupFilePath: String,
+    val deletedAtMs: Long,
+    val mimeType: String
+)
+
+private const val BACKUP_MAX_FILE_BYTES = 64L * 1024L * 1024L
+private const val BACKUP_MAX_VAULT_BYTES = 300L * 1024L * 1024L
+
+private fun backupVaultDir(context: Context): File =
+    File(context.filesDir, "recent_deleted_backup").apply { mkdirs() }
+
+private fun backupFilesDir(context: Context): File =
+    File(backupVaultDir(context), "files").apply { mkdirs() }
+
+private fun backupIndexFile(context: Context): File =
+    File(backupVaultDir(context), "index.json")
+
+private fun readBackupIndex(context: Context): MutableList<BackupDeletedItem> {
+    val f = backupIndexFile(context)
+    if (!f.exists()) return mutableListOf()
+    return try {
+        val arr = JSONArray(f.readText())
+        val out = mutableListOf<BackupDeletedItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val fp = o.optString("backupFilePath", "")
+            if (fp.isNotBlank() && File(fp).exists()) {
+                out.add(
+                    BackupDeletedItem(
+                        id = o.optString("id"),
+                        name = o.optString("name", "file"),
+                        category = o.optString("category", "Files"),
+                        sizeBytes = o.optLong("sizeBytes", File(fp).length()),
+                        backupFilePath = fp,
+                        deletedAtMs = o.optLong("deletedAtMs", System.currentTimeMillis()),
+                        mimeType = o.optString("mimeType", "application/octet-stream")
+                    )
+                )
+            }
+        }
+        out.sortedByDescending { it.deletedAtMs }.toMutableList()
+    } catch (_: Exception) {
+        mutableListOf()
+    }
+}
+
+private fun writeBackupIndex(context: Context, entries: List<BackupDeletedItem>) {
+    val arr = JSONArray()
+    entries.forEach { e ->
+        arr.put(
+            JSONObject().apply {
+                put("id", e.id)
+                put("name", e.name)
+                put("category", e.category)
+                put("sizeBytes", e.sizeBytes)
+                put("backupFilePath", e.backupFilePath)
+                put("deletedAtMs", e.deletedAtMs)
+                put("mimeType", e.mimeType)
+            }
+        )
+    }
+    try {
+        backupIndexFile(context).writeText(arr.toString())
+    } catch (_: Exception) {
+    }
+}
+
+suspend fun stageBackupCopiesForItems(
+    context: Context,
+    items: List<PhoneItem>
+): List<BackupDeletedItem> = withContext(Dispatchers.IO) {
+    val filesDir = backupFilesDir(context)
+    var currentTotal = filesDir.listFiles()?.sumOf { it.length() } ?: 0L
+    val staged = mutableListOf<BackupDeletedItem>()
+    for (item in items) {
+        if (item.sizeBytes <= 0L || item.sizeBytes > BACKUP_MAX_FILE_BYTES) continue
+        if (currentTotal + item.sizeBytes > BACKUP_MAX_VAULT_BYTES) {
+            // Trim oldest entries in vault to make room
+            val existing = readBackupIndex(context).sortedBy { it.deletedAtMs }.toMutableList()
+            while (currentTotal + item.sizeBytes > BACKUP_MAX_VAULT_BYTES && existing.isNotEmpty()) {
+                val oldest = existing.removeAt(0)
+                val oldFile = File(oldest.backupFilePath)
+                currentTotal = (currentTotal - oldFile.length()).coerceAtLeast(0L)
+                try { oldFile.delete() } catch (_: Exception) {}
+            }
+            writeBackupIndex(context, existing)
+        }
+        val id = UUID.randomUUID().toString()
+        val safeName = item.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "file" }
+        val dst = File(filesDir, "${id}_$safeName")
+        val copied = try {
+            context.contentResolver.openInputStream(item.uri)?.use { input ->
+                FileOutputStream(dst).use { output -> input.copyTo(output, 16384) }
+            } != null && dst.exists() && dst.length() > 0L
+        } catch (_: Exception) {
+            try { dst.delete() } catch (_: Exception) {}
+            false
+        }
+        if (copied) {
+            currentTotal += dst.length()
+            val mime = context.contentResolver.getType(item.uri) ?: when (item.category) {
+                "Photos" -> "image/jpeg"
+                "Videos" -> "video/mp4"
+                "Audio" -> "audio/mpeg"
+                else -> "application/octet-stream"
+            }
+            staged.add(
+                BackupDeletedItem(
+                    id = id,
+                    name = item.name,
+                    category = item.category,
+                    sizeBytes = dst.length(),
+                    backupFilePath = dst.absolutePath,
+                    deletedAtMs = System.currentTimeMillis(),
+                    mimeType = mime
+                )
+            )
+        }
+    }
+    staged
+}
+
+suspend fun commitBackupItems(context: Context, entries: List<BackupDeletedItem>) = withContext(Dispatchers.IO) {
+    if (entries.isEmpty()) return@withContext
+    val cur = readBackupIndex(context)
+    val merged = (entries + cur).distinctBy { it.id }.sortedByDescending { it.deletedAtMs }
+    writeBackupIndex(context, merged)
+}
+
+suspend fun discardBackupItems(context: Context, entries: List<BackupDeletedItem>) = withContext(Dispatchers.IO) {
+    entries.forEach { e ->
+        try { File(e.backupFilePath).delete() } catch (_: Exception) {}
+    }
+}
+
+suspend fun loadBackupVaultItems(context: Context): List<BackupDeletedItem> = withContext(Dispatchers.IO) {
+    readBackupIndex(context)
+}
+
+suspend fun deleteBackupVaultItem(context: Context, entry: BackupDeletedItem): List<BackupDeletedItem> = withContext(Dispatchers.IO) {
+    try { File(entry.backupFilePath).delete() } catch (_: Exception) {}
+    val next = readBackupIndex(context).filterNot { it.id == entry.id }
+    writeBackupIndex(context, next)
+    next
+}
+
+suspend fun clearBackupVault(context: Context): List<BackupDeletedItem> = withContext(Dispatchers.IO) {
+    backupFilesDir(context).listFiles()?.forEach { try { it.delete() } catch (_: Exception) {} }
+    writeBackupIndex(context, emptyList())
+    emptyList()
+}
+
+suspend fun restoreBackupVaultItem(context: Context, entry: BackupDeletedItem): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    val src = File(entry.backupFilePath)
+    if (!src.exists()) return@withContext false to "Backup file missing"
+    try {
+        val resolver = context.contentResolver
+        val restoredLabel: String
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val (collection, relDir) = when (entry.category) {
+                "Photos" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to (Environment.DIRECTORY_PICTURES + "/SD_Restored")
+                "Videos" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to (Environment.DIRECTORY_MOVIES + "/SD_Restored")
+                "Audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to (Environment.DIRECTORY_MUSIC + "/SD_Restored")
+                else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI to (Environment.DIRECTORY_DOWNLOADS + "/SD_Restored")
+            }
+            val cv = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, entry.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, entry.mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val outUri = resolver.insert(collection, cv)
+                ?: return@withContext false to "Could not create restored MediaStore file"
+            resolver.openOutputStream(outUri)?.use { out ->
+                FileInputStream(src).use { inp -> inp.copyTo(out, 16384) }
+            }
+            cv.clear()
+            cv.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(outUri, cv, null, null)
+            restoredLabel = relDir
+        } else {
+            val baseDir = when (entry.category) {
+                "Photos" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                "Videos" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+                "Audio" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+                else -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            }
+            val outDir = File(baseDir, "SD_Restored").apply { mkdirs() }
+            val dst = File(outDir, entry.name)
+            FileInputStream(src).use { inp -> FileOutputStream(dst).use { out -> inp.copyTo(out, 16384) } }
+            restoredLabel = dst.absolutePath
+        }
+        deleteBackupVaultItem(context, entry)
+        true to "Restored to $restoredLabel"
+    } catch (e: Exception) {
+        false to (e.message ?: "Restore failed")
     }
 }

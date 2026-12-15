@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import tempfile
 import time
+import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -36,12 +39,13 @@ from core.models import (
 class CleanerEngine:
     """Coordinates storage scanning, duplicate detection, and permission-gated deletion."""
 
-    def __init__(self, cache_dir: str | None = None) -> None:
+    def __init__(self, cache_dir: str | None = None, backup_dir: str | None = None) -> None:
         self.local_backend = LocalStorageBackend()
         self.mtp_backend = MTPStorageBackend()
         self.adb_backend = ADBStorageBackend()
         self.cache_dir = cache_dir or os.path.join(tempfile.gettempdir(), "sd_phone_cleaner_cache")
         os.makedirs(self.cache_dir, exist_ok=True)
+        self.backup_dir = backup_dir or os.path.join(os.path.expanduser("~"), ".sd_phone_cleaner", "recent_deleted_backup")
         self.permission_log: list[dict] = []
 
     def get_backend(self, backend_type: BackendType) -> StorageBackend:
@@ -291,12 +295,134 @@ class CleanerEngine:
         dup_files.sort(key=lambda g: g.reclaimable_bytes, reverse=True)
         return dup_photos, dup_files
 
+    def _backup_index_path(self) -> str:
+        os.makedirs(self.backup_dir, exist_ok=True)
+        return os.path.join(self.backup_dir, "index.json")
+
+    def _backup_files_dir(self) -> str:
+        path = os.path.join(self.backup_dir, "files")
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def list_backup_vault(self) -> list[dict]:
+        idx_path = self._backup_index_path()
+        if not os.path.exists(idx_path):
+            return []
+        try:
+            with open(idx_path, "r", encoding="utf-8") as fh:
+                entries = json.load(fh)
+            if not isinstance(entries, list):
+                return []
+            valid = [e for e in entries if os.path.exists(str(e.get("backup_path", "")))]
+            valid.sort(key=lambda e: float(e.get("deleted_ts", 0.0)), reverse=True)
+            return valid
+        except Exception:
+            return []
+
+    def _write_backup_index(self, entries: list[dict]) -> None:
+        try:
+            with open(self._backup_index_path(), "w", encoding="utf-8") as fh:
+                json.dump(entries, fh, indent=2)
+        except Exception:
+            pass
+
+    def backup_items_to_vault(self, items: list[FileItem], max_file_bytes: int = 100 * 1024 * 1024) -> list[dict]:
+        """Copy local files into Recent Deleted & Backup Vault before deleting."""
+        files_dir = self._backup_files_dir()
+        existing = self.list_backup_vault()
+        created: list[dict] = []
+        for item in items:
+            if item.backend_type != BackendType.LOCAL or not os.path.isfile(item.path):
+                continue
+            try:
+                sz = os.path.getsize(item.path)
+            except OSError:
+                continue
+            if sz <= 0 or sz > max_file_bytes:
+                continue
+            bid = str(uuid.uuid4())
+            safe_name = "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in item.name) or "file"
+            dst = os.path.join(files_dir, f"{bid}_{safe_name}")
+            try:
+                shutil.copy2(item.path, dst)
+                entry = {
+                    "id": bid,
+                    "name": item.name,
+                    "category": item.category.value,
+                    "size_bytes": sz,
+                    "original_path": item.path,
+                    "backup_path": dst,
+                    "deleted_at": datetime.now().strftime("%d %b %Y, %I:%M %p"),
+                    "deleted_ts": time.time(),
+                }
+                created.append(entry)
+            except Exception:
+                if os.path.exists(dst):
+                    try:
+                        os.remove(dst)
+                    except OSError:
+                        pass
+        if created:
+            self._write_backup_index(created + existing)
+        return created
+
+    def restore_backup_item(self, backup_id: str) -> tuple[bool, str]:
+        entries = self.list_backup_vault()
+        target = next((e for e in entries if e.get("id") == backup_id), None)
+        if not target:
+            return False, "Backup item not found."
+        src = str(target.get("backup_path", ""))
+        orig = str(target.get("original_path", ""))
+        if not os.path.exists(src):
+            return False, "Backup copy missing on disk."
+        os.makedirs(os.path.dirname(orig) or self.backup_dir, exist_ok=True)
+        dest = orig
+        if os.path.exists(dest):
+            stem, ext = os.path.splitext(dest)
+            dest = f"{stem}_restored{ext}"
+        try:
+            shutil.copy2(src, dest)
+            try:
+                os.remove(src)
+            except OSError:
+                pass
+            remaining = [e for e in entries if e.get("id") != backup_id]
+            self._write_backup_index(remaining)
+            return True, f"Restored to {dest}"
+        except Exception as exc:
+            return False, f"Restore failed: {exc}"
+
+    def delete_backup_item(self, backup_id: str) -> list[dict]:
+        entries = self.list_backup_vault()
+        remaining: list[dict] = []
+        for e in entries:
+            if e.get("id") == backup_id:
+                try:
+                    if os.path.exists(str(e.get("backup_path", ""))):
+                        os.remove(str(e["backup_path"]))
+                except OSError:
+                    pass
+            else:
+                remaining.append(e)
+        self._write_backup_index(remaining)
+        return remaining
+
+    def clear_backup_vault(self) -> None:
+        for e in self.list_backup_vault():
+            try:
+                if os.path.exists(str(e.get("backup_path", ""))):
+                    os.remove(str(e["backup_path"]))
+            except OSError:
+                pass
+        self._write_backup_index([])
+
     def delete_files(
         self,
         items: list[FileItem],
         user_confirmed: bool = False,
         use_recycle_bin: bool = True,
         progress_cb: ProgressCallback | None = None,
+        backup_before_delete: bool = True,
     ) -> DeleteResult:
         """Delete files ONLY when user_confirmed is explicitly True.
 
@@ -308,6 +434,9 @@ class CleanerEngine:
             )
         if not items:
             return DeleteResult(requested_count=0)
+
+        if backup_before_delete:
+            self.backup_items_to_vault(items)
 
         by_backend: dict[BackendType, list[FileItem]] = defaultdict(list)
         for item in items:

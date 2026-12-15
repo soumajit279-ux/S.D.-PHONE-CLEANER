@@ -211,7 +211,7 @@ def listen_windows_voice_command(timeout_sec: int = 6) -> tuple[bool, str]:
         "$rec.LoadGrammar((New-Object System.Speech.Recognition.Grammar($gb))); "
         "$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); "
         f"$res = $rec.Recognize([TimeSpan]::FromSeconds({int(timeout_sec)})); "
-        "if ($res -and $res.Text) { Write-Output ('HEARD:' + $res.Text) } else { Write-Output 'NONE' }"
+        "if ($res -and $res.Text -and $res.Confidence -ge 0.62) { Write-Output ('HEARD:' + $res.Text) } else { Write-Output 'NONE' }"
     )
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -242,7 +242,7 @@ def time_of_day_greeting(memory: AIBrainMemory, hour: int | None = None) -> str:
     slot = "morning" if 5 <= h < 12 else "afternoon" if 12 <= h < 17 else "evening" if 17 <= h < 21 else "night"
 
     if lang == "bn":
-        gr = {"morning": "সুপ্রভাত", "afternoon": "শুভ অপরাহ্ণ", "evening": "শুভ সন্ধ্যা", "night": "শুভ রাত্রি"}[slot]
+        gr = {"morning": "শুভ সকাল", "afternoon": "শুভ দুপুর", "evening": "শুভ সন্ধ্যা", "night": "শুভ রাত্রি"}[slot]
         return f"{gr}{name}! আমি এস ডি এআই ভয়েস অ্যাসিস্ট্যান্ট। আপনার স্টোরেজ ও সিকিউরিটি পরীক্ষা করতে সাহায্য করছি।"
     if lang == "hi":
         gr = {"morning": "सुप्रभात", "afternoon": "शुभ दोपहर", "evening": "शुभ संध्या", "night": "शुभ रात्रि"}[slot]
@@ -423,7 +423,17 @@ def build_vip_voice_reply(
             None,
         )
 
-    if any(k in q for k in ("risk", "virus", "apk", "update", "battery", "jarvis", "hud", "qr", "আপডেট", "সিকিউরিটি", "ব্যাটারি")):
+    if any(k in q for k in ("hack", "spy", "virus", "risk", "malware", "হ্যাক")):
+        if scan is not None:
+            apk_cnt = sum(1 for f in scan.files if f.category == FileCategory.APKS)
+            bn_hk = f"আমি স্ক্যান করে দেখেছি—{apk_cnt}টি APK ইনস্টলার পাওয়া গেছে। রিস্ক স্ক্যানার ট্যাবে গিয়ে ঝুঁকিপূর্ণ ফাইলগুলো যাচাই করতে পারেন।"
+            en_hk = f"Checking security now — found {apk_cnt} APK file(s) in scanned storage. Opening Boost & Risk Scanner to inspect any suspicious installers."
+            return (bn_hk if lang == "bn" else en_hk, en_hk, 4, None)
+        bn_hk2 = "সিকিউরিটি ও হ্যাক রিস্ক চেক করতে সিকিউরিটি স্ক্যানার খুলছি—প্রথমে Scan Storage চালিয়ে নিন।"
+        en_hk2 = "Opening Virus and Risk Scanner — run Scan Storage first so I can inspect suspicious APKs or scripts."
+        return (bn_hk2 if lang == "bn" else en_hk2, en_hk2, 4, None)
+
+    if any(k in q for k in ("apk", "update", "battery", "jarvis", "hud", "qr", "আপডেট", "সিকিউরিটি", "ব্যাটারি")):
         bn_h = "জার্ভিস সাইবার HUD, রিস্ক স্ক্যানার ও অটো-আপডেট সেকশন খুলে দিচ্ছি।"
         en_h = "Opening Boost, Risk and Updates with JARVIS Cyber HUD and direct phone QR code."
         return (bn_h if lang == "bn" else en_h, en_h, 4, None)
