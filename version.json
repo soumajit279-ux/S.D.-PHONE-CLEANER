@@ -1,9 +1,9 @@
 {
-  "version": "4.3.0",
-  "android_build": 12,
-  "android_version": "4.3.0",
-  "title": "S.D.PHONE CLEANER v4.3.0 — AI Voice Guide & JARVIS HUD",
-  "notes": "Multilingual AI Voice Assistant, Google Sign-In, Male/Female Voices, Full-Canvas JARVIS Cyber-HUD, APK QR Code, Android 7+ 1 GB RAM support.",
+  "version": "4.3.1",
+  "android_build": 13,
+  "android_version": "4.3.1",
+  "title": "S.D.PHONE CLEANER v4.3.1 — Full-Height Phone Manager + AI Voice HUD",
+  "notes": "Balanced top-to-bottom Phone Manager layout with 16+ Utilities pinned to Home, Quick Media & Social Cleaners, Multilingual AI Voice Copilot, Google Sign-In, Male/Female Voices, Full-Canvas JARVIS Cyber-HUD, APK QR Code, Android 7+ 1 GB+ RAM support.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
   "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk"
 }

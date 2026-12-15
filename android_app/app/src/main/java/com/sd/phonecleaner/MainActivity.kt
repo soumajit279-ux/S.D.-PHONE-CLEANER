@@ -670,6 +670,7 @@ fun SDPhoneCleanerApp() {
                                 },
                                 onSmartScan = { triggerSmartScan() },
                                 onOpenStorage = { subRoute = ActiveRoute.Storage("All") },
+                                onOpenStorageFilter = { subRoute = ActiveRoute.Storage(it) },
                                 onOpenViruses = { subRoute = ActiveRoute.Viruses },
                                 onOpenBoost = { subRoute = ActiveRoute.Boost },
                                 onOpenApps = { subRoute = ActiveRoute.AppMgr("manage") },
@@ -926,6 +927,7 @@ private fun OverviewHubScreen(
     onOptimise: () -> Unit,
     onSmartScan: () -> Unit,
     onOpenStorage: () -> Unit,
+    onOpenStorageFilter: (String) -> Unit,
     onOpenViruses: () -> Unit,
     onOpenBoost: () -> Unit,
     onOpenApps: () -> Unit,
@@ -1011,9 +1013,9 @@ private fun OverviewHubScreen(
                         Icon(ic, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
                     }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Box(modifier = Modifier.size(112.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(90.dp), contentAlignment = Alignment.Center) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val rOuter = size.minDimension / 2f - 4f
                                 val cx = size.width / 2f
@@ -1088,7 +1090,7 @@ private fun OverviewHubScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
@@ -1164,6 +1166,32 @@ private fun OverviewHubScreen(
                 modifier = Modifier.weight(1f),
                 onClick = onOpenApps
             )
+        }
+
+        // Quick Media & Social Cleaners strip (Phone Manager reference parity)
+        Text("Media & Social Cleaners", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF0F172A))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf(
+                Triple("Photos", "Photos", Icons.Rounded.Image),
+                Triple("Videos", "Videos", Icons.Rounded.PlayCircle),
+                Triple("APKs", "APKs", Icons.Rounded.Android),
+                Triple("WhatsApp", "WhatsApp", Icons.Rounded.Chat)
+            ).forEach { (title, filter, icon) ->
+                Surface(
+                    color = GlassWhite,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .border(1.dp, BorderBlue, RoundedCornerShape(14.dp))
+                        .clickable { onOpenStorageFilter(filter) }
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)) {
+                        Icon(icon, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.height(3.dp))
+                        Text(title, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = DeepBlue, maxLines = 1)
+                    }
+                }
+            }
         }
 
         // Tools Section + Edit Button

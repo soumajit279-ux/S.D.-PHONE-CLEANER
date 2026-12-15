@@ -139,11 +139,21 @@ val DEFAULT_PINNED_TOOLS = listOf(
     ToolId.DEEP_CLEANUP,
     ToolId.THEFT_PROTECTION,
     ToolId.SD_ENGINE,
-    ToolId.PAYMENT_PROTECTION
+    ToolId.PAYMENT_PROTECTION,
+    ToolId.APP_LOCK,
+    ToolId.PRIVATE_SAFE,
+    ToolId.APP_PERMISSIONS,
+    ToolId.EMERGENCY_SOS,
+    ToolId.MEDICAL_INFO,
+    ToolId.INSTALL_SOURCES,
+    ToolId.RECOVER_SYSTEM,
+    ToolId.APP_CLONER,
+    ToolId.MULTIPLE_USERS,
+    ToolId.KID_SPACE
 )
 
 private const val PREFS_NAME = "sd_cleaner_prefs"
-private const val KEY_PINNED_TOOLS = "pinned_tools"
+private const val KEY_PINNED_TOOLS = "pinned_tools_v2"
 private const val KEY_PROTECTED_UPI = "protected_upi"
 private const val KEY_APP_PIN = "vault_pin"
 private const val KEY_MED_NAME = "med_name"

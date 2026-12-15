@@ -7,11 +7,11 @@
 **Storage Analyzer, Duplicate Finder, Built-In Media & Document Player, and AI Voice Guide for Android & Windows 11**
 
 ![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B%20%7C%20Windows%2011-1A73E8?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v4.3.0-0EA5E9?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v4.3.1-0EA5E9?style=flat-square)
 ![RAM](https://img.shields.io/badge/Optimized-1%20GB%2B%20RAM-0284C7?style=flat-square)
 ![Safety](https://img.shields.io/badge/Deletion-Permission%20Required-0B57D0?style=flat-square)
 
-[**Download Android APK (v4.3.0)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk) · [**Download Windows 11 Portable (.zip)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip) · [**All Releases & Old Versions**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases)
+[**Download Android APK (v4.3.1)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk) · [**Download Windows 11 Portable (.zip)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip) · [**All Releases & Old Versions**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases)
 
 </div>
 
@@ -39,7 +39,7 @@
 
 <div align="center">
   <img src="docs/screenshots/android_apk_qr.png" alt="Scan QR Code to Download S.D.PHONE CLEANER APK" width="190" /><br/>
-  <sub>Point your phone camera at this QR code to download <code>SD_PHONE_CLEANER.apk</code> (v4.3.0).</sub>
+  <sub>Point your phone camera at this QR code to download <code>SD_PHONE_CLEANER.apk</code> (v4.3.1).</sub>
 </div>
 
 ---
@@ -90,7 +90,7 @@
 
 ## Installation & Updates
 
-### Android (`v4.3.0`)
+### Android (`v4.3.1`)
 1. Scan the QR code above or download [**SD_PHONE_CLEANER.apk**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/SD_PHONE_CLEANER.apk). Older builds are archived separately under [**Releases**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases).
 2. *(Note: On Android, APKs installed outside Google Play Store trigger a one-time system/Play Protect security check during installation; all permissions in this app use standard scoped APIs.)*
 3. From `v4.1.0` onward, all APK builds share the same signing certificate (`sd_release.p12`), so future updates install directly in-place. *(If upgrading from `v3.0`, uninstall the older test build once.)*
