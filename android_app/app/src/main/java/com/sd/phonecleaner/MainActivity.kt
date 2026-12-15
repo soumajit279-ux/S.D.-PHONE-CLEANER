@@ -410,8 +410,9 @@ fun SDPhoneCleanerApp() {
             }
             "dup" in spoken || "similar" in spoken || "ডুপ্লিকেট" in spoken -> {
                 subRoute = ActiveRoute.Home; bottomTab = 2
-                if (lang == "bn") "আমি চেক করে বলছি—${dupGroups.size}টি ডুপ্লিকেট গ্রুপ পাওয়া গেছে (${formatBytes(totalReclaimable)})। আসল ছবি নিরাপদ রেখে বাড়তি কপি ডিলিট করতে পারবেন।"
-                else "Let me check that for you — found ${dupGroups.size} duplicate group(s) (${formatBytes(totalReclaimable)}). Originals stay safe."
+                val rec = dupGroups.sumOf { it.reclaimableBytes }
+                if (lang == "bn") "আমি চেক করে বলছি—${dupGroups.size}টি ডুপ্লিকেট গ্রুপ পাওয়া গেছে (${formatBytes(rec)})। আসল ছবি নিরাপদ রেখে বাড়তি কপি ডিলিট করতে পারবেন।"
+                else "Let me check that for you — found ${dupGroups.size} duplicate group(s) (${formatBytes(rec)}). Originals stay safe."
             }
             "photo" in spoken || "pic" in spoken || "image" in spoken || "ফটো" in spoken || "ছবি" in spoken -> {
                 subRoute = ActiveRoute.Storage("Photos")
@@ -439,8 +440,8 @@ fun SDPhoneCleanerApp() {
             "bat" in spoken || "mah" in spoken || "ব্যাটারি" in spoken -> {
                 subRoute = ActiveRoute.Battery
                 val bh = readBatteryDetails(context)
-                if (lang == "bn") "আমি দেখে বলছি—ব্যাটারির আসল ক্ষমতা ${bh.designCapacityMah} mAh এবং বর্তমান কার্যক্ষমতা ${bh.estimatedCurrentMaxMah} mAh (${bh.healthPct}%)।"
-                else "Checking Battery Health — Original ${bh.designCapacityMah} mAh vs current effective ${bh.estimatedCurrentMaxMah} mAh (${bh.healthPct}%)."
+                if (lang == "bn") "আমি দেখে বলছি—ব্যাটারির আসল ক্ষমতা ${bh.designCapacityMah} mAh এবং বর্তমান কার্যক্ষমতা ${bh.effectiveCapacityMah} mAh (${bh.healthPct}%)।"
+                else "Checking Battery Health — Original ${bh.designCapacityMah} mAh vs current effective ${bh.effectiveCapacityMah} mAh (${bh.healthPct}%)."
             }
             "storage" in spoken || "space" in spoken || "স্টোরেজ" in spoken -> {
                 if (lang == "bn") "চেক করে বলছি—মোট ${formatBytes(deviceSpace.totalBytes)}-এর মধ্যে ${formatBytes(deviceSpace.freeBytes)} জায়গা ফাঁকা রয়েছে।"
