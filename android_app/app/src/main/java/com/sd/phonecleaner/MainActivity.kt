@@ -799,7 +799,7 @@ fun SDPhoneCleanerApp() {
             val overlay = apps.filter { !it.isSystem && "Screen Overlay" in it.sensitivePermissions }
             subRoute = ActiveRoute.Viruses
             val msg = if (sideloaded.isNotEmpty() || overlay.isNotEmpty()) {
-                val sampleNames = sideloaded.take(3).joinToString(", ") { it.label }
+                val sampleNames = sideloaded.take(3).joinToString(", ") { it.appName }
                 if (aiState.languageCode == "bn") {
                     "সতর্কতা! ${sideloaded.size}টি আননোন সোর্স অ্যাপ ${if (sampleNames.isNotBlank()) "($sampleNames)" else ""} ও ${overlay.size}টি স্ক্রিন-ওভারলে অ্যাপ পাওয়া গেছে। রিস্ক স্ক্রিনে রিভিউ করে আনইনস্টল করুন।"
                 } else {

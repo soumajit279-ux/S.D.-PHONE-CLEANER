@@ -1,7 +1,7 @@
 {
   "version": "4.3.6",
   "version_code": 15,
-  "android_build": 21,
+  "android_build": 22,
   "android_version": "4.3.6",
   "title": "S.D.PHONE CLEANER v4.3.6 — UPI Protector, Recent Deleted Backup Vault, Fullscreen Photo Zoom & Anti-Loop AI",
   "notes": "Fixes Smart Scan & Optimise media permissions/error handling, stops AI infinite echo loop, adds AI Phone Hack & sideloaded APK inspection, and shows old-version update popup on startup.",
