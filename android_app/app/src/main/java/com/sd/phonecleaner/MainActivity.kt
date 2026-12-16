@@ -308,6 +308,17 @@ fun SDPhoneCleanerApp() {
     var activeBargeInAec by remember { mutableStateOf<AcousticEchoCanceler?>(null) }
     var activeRelistenRunnable by remember { mutableStateOf<Runnable?>(null) }
 
+    var ttsReady by remember { mutableStateOf(false) }
+    val tts = remember {
+        var engineRef: TextToSpeech? = null
+        engineRef = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true
+            }
+        }
+        engineRef
+    }
+
     fun cancelScheduledRelisten() {
         activeRelistenRunnable?.let { mainHandler.removeCallbacks(it) }
         activeRelistenRunnable = null
@@ -364,7 +375,7 @@ fun SDPhoneCleanerApp() {
                 recorder = rec
                 if (AcousticEchoCanceler.isAvailable()) {
                     try {
-                        aec = AcousticEchoCanceler.create(rec.audioSessionId)?.also { it.enabled = true }
+                        aec = AcousticEchoCanceler.create(rec.audioSessionId)?.also { it.setEnabled(true) }
                     } catch (_: Throwable) {}
                 }
                 withContext(Dispatchers.Main) {
@@ -420,16 +431,6 @@ fun SDPhoneCleanerApp() {
         }
     }
 
-    var ttsReady by remember { mutableStateOf(false) }
-    val tts = remember {
-        var engineRef: TextToSpeech? = null
-        engineRef = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ttsReady = true
-            }
-        }
-        engineRef
-    }
     LaunchedEffect(ttsReady) {
         if (ttsReady) {
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {

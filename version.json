@@ -1,7 +1,7 @@
 {
   "version": "4.3.13",
   "version_code": 22,
-  "android_build": 30,
+  "android_build": 31,
   "android_version": "4.3.13",
   "title": "S.D.PHONE CLEANER v4.3.13 — Gemini-Style Always-On Conversational Mic + Barge-In, Natural App Name TTS & Hack Scan Fix",
   "notes": "Adds Gemini-style Always-On continuous voice conversation on Android (1 tap to start, auto-relistens after each AI reply until tapped OFF) with hardware echo-canceled (AEC) mid-speech barge-in interruption, fixes Bengali/English 'Hack Scan' ('হ্যাক স্ক্যান'/'হেক্স ক্যান') routing to open Viruses & Risks scanner directly, and normalizes TTS pronunciation so 'S.D. PHONE CLEANER' speaks smoothly without spelling letter-by-letter.",
