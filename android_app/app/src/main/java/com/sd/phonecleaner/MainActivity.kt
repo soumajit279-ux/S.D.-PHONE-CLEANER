@@ -556,6 +556,10 @@ fun SDPhoneCleanerApp() {
     var activeBargeInRecord by remember { mutableStateOf<AudioRecord?>(null) }
     var activeBargeInAec by remember { mutableStateOf<AcousticEchoCanceler?>(null) }
     var activeRelistenRunnable by remember { mutableStateOf<Runnable?>(null) }
+    var lastHeardText by remember { mutableStateOf<String?>(null) }
+    var lastAiReply by remember { mutableStateOf<String?>(null) }
+    var lastSpokenPersistent by remember { mutableStateOf(loadLastAiReply(context)) }
+    var chatHistory by remember { mutableStateOf(loadChatHistory(context)) }
 
     var ttsReady by remember { mutableStateOf(false) }
     val tts = remember {
@@ -850,10 +854,6 @@ fun SDPhoneCleanerApp() {
         else -> "en-IN"
     }
 
-    var lastHeardText by remember { mutableStateOf<String?>(null) }
-    var lastAiReply by remember { mutableStateOf<String?>(null) }
-    var lastSpokenPersistent by remember { mutableStateOf(loadLastAiReply(context)) }
-    var chatHistory by remember { mutableStateOf(loadChatHistory(context)) }
     var launchGreetingSpoken by remember { mutableStateOf(false) }
     var requestSmartScanTick by remember { mutableStateOf(0) }
     var requestOptimiseTick by remember { mutableStateOf(0) }

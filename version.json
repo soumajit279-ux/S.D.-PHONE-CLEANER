@@ -1,7 +1,7 @@
 {
   "version": "4.3.20",
   "version_code": 29,
-  "android_build": 40,
+  "android_build": 41,
   "android_version": "4.3.20",
   "title": "S.D.PHONE CLEANER v4.3.20 — Repeat Missed Replies + Persistent AI Memory Across Windows 11 & Android",
   "notes": "Adds smart missed-speech repeat ('কি বললে?', 'কী বলছো?', 'আরেকবার বলো', 'বুঝতে পারলাম না', 'say that again') and cross-session persistent last-reply + conversation recall across Windows 11 and Android, saving startup greetings, Q&A, and deferred scan reports cleanly alongside 18 international languages and 4x faster parallel updates.",
