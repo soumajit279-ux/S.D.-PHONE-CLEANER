@@ -178,13 +178,36 @@ private const val KEY_AI_ENABLED = "ai_enabled"
 private const val KEY_AI_LIFETIME_FREED = "ai_lifetime_freed"
 private const val KEY_AI_SESSIONS = "ai_sessions"
 private const val KEY_CHAT_HISTORY_JSON = "ai_chat_history_json"
+private const val KEY_LAST_AI_REPLY = "ai_last_reply"
 
 data class ChatTurn(
     val user: String,
     val assistant: String
 )
 
+fun isRepeatLastReplyQuery(text: String): Boolean {
+    val q = text.lowercase().trim()
+    val pastMarkers = listOf("ছিলাম", "ছিলে", "আগে", "আগের", "earlier", "previous", "before", "पहले", "पिछली")
+    val explicitMissed = listOf("আরেকবার", "আর একবার", "বুঝ", "শুনতে", "কিভাবে বললে", "কীভাবে বললে")
+    if (pastMarkers.any { it in q } && explicitMissed.none { it in q }) {
+        return false
+    }
+    val keys = listOf(
+        "কি বললে", "কী বললে", "কি বলছো", "কী বলছো", "কি বলছ?", "কী বলছ?", "কি বলছ!", "কী বলছ!",
+        "কি বললো", "কী বললো", "কি বলছে", "কী বলছে", "কি বলছেন", "কী বলছেন", "কি বলেছ", "কী বলেছ",
+        "কিভাবে বললে", "কীভাবে বললে",
+        "আরেকবার", "আর একবার", "বুঝতে পারলাম না", "বুঝতে পারছি না", "বুঝতে পারিনি", "বুঝলাম না",
+        "বুঝিনি", "বুঝি নি", "বুঝি নাই", "শুনতে পেলাম না", "শুনতে পাইনি", "শুনতে পাই নাই", "আবার বল",
+        "what did you say", "what were you saying", "say again", "say that again",
+        "come again", "repeat that", "pardon", "didn't understand", "did not understand",
+        "didn't catch", "did not catch", "couldn't hear", "could not hear",
+        "क्या बोला", "कह रहे थे", "समझ नहीं", "फिर से बोलो", "दोबारा बोलो", "सुना नहीं"
+    )
+    return keys.any { it in q } || q.endsWith("কি বলছ") || q.endsWith("কী বলছ")
+}
+
 fun isHistoryRecallQuery(text: String): Boolean {
+    if (isRepeatLastReplyQuery(text)) return true
     val q = text.lowercase().trim()
     val keys = listOf(
         "আগে কী বল", "আগে কি বল", "আগে কী কথা", "আগে কি কথা", "আগের কথা", "আগের কনভার",
@@ -195,6 +218,26 @@ fun isHistoryRecallQuery(text: String): Boolean {
         "पहले क्या", "पिछली बात", "क्या बोला", "याद है"
     )
     return keys.any { it in q }
+}
+
+fun loadLastAiReply(context: Context): String {
+    return try {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_AI_REPLY, "") ?: ""
+    } catch (_: Throwable) {
+        ""
+    }
+}
+
+fun saveLastAiReply(context: Context, reply: String) {
+    try {
+        val clean = reply.trim().take(400)
+        if (clean.isEmpty()) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LAST_AI_REPLY, clean)
+            .apply()
+    } catch (_: Throwable) {
+    }
 }
 
 fun loadChatHistory(context: Context): List<ChatTurn> {

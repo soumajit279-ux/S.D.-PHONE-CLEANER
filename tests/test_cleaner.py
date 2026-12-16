@@ -71,8 +71,8 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.3.19"), _parse_semver("4.3.18"))
-        self.assertEqual(APP_VERSION, "4.3.19")
+        self.assertGreater(_parse_semver("4.3.20"), _parse_semver("4.3.19"))
+        self.assertEqual(APP_VERSION, "4.3.20")
         self.assertEqual(clean_spoken_name("Soumajit279"), "Soumajit")
         self.assertEqual(clean_spoken_name("", "soumajit279@gmail.com"), "Soumajit")
         mem = AIBrainMemory(user_name="Soumajit279", language="bn", total_freed_lifetime=2048)
@@ -310,6 +310,22 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertIn("জায়গা খাচ্ছে", r_recall[0])
         self.assertIn("ভিডিও", r_recall[0])
         self.assertIn("আমরা এই নিয়ে কথা বলছিলাম", r_recall[0])
+
+        # Verify missed-speech repeat phrases ('কি বললে?', 'আরেকবার বলো বুঝতে পারলাম না', 'কিভাবে বললে')
+        r_repeat1 = build_vip_voice_reply("কি বললে?", language="bn", memory=reloaded)
+        self.assertIn("আমি এই কথা বলছিলাম আপনাকে", r_repeat1[0])
+        self.assertIn("ভিডিও", r_repeat1[0])
+        r_repeat2 = build_vip_voice_reply("কি বলছো বুঝতে পারলাম না আরেকবার বলো", language="bn", memory=reloaded)
+        self.assertIn("ভিডিও", r_repeat2[0])
+        r_repeat3 = build_vip_voice_reply("কিভাবে বললে?", language="bn", memory=reloaded)
+        self.assertIn("ভিডিও", r_repeat3[0])
+
+        # Even before first user question, spoken startup greeting is repeatable
+        mem_greet = AIBrainMemory(user_name="Soumajit", language="bn")
+        mem_greet.record_spoken_reply("শুভ সন্ধ্যা Soumajit! বলুন, কীভাবে সাহায্য করতে পারি?", path=mem_path)
+        reloaded_g = AIBrainMemory.load(path=mem_path)
+        r_rep_greet = build_vip_voice_reply("শুনতে পেলাম না, আরেকবার বলো", language="bn", memory=reloaded_g)
+        self.assertIn("শুভ সন্ধ্যা Soumajit", r_rep_greet[0])
 
         # Verify 4-worker parallel HTTP Range assembly (>2 MB threshold)
         payload = b"MZ" + (b"PARALLEL_SPEED_" * 160000)

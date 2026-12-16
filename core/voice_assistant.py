@@ -171,6 +171,7 @@ class AIBrainMemory:
     total_freed_lifetime: int = 0
     cleanup_sessions: int = 0
     last_device_scanned: str = ""
+    last_assistant_reply: str = ""
     notes: list[str] = field(default_factory=list)
     chat_history: list[dict[str, str]] = field(default_factory=list)
 
@@ -195,6 +196,7 @@ class AIBrainMemory:
                     total_freed_lifetime=int(data.get("total_freed_lifetime", 0)),
                     cleanup_sessions=int(data.get("cleanup_sessions", 0)),
                     last_device_scanned=str(data.get("last_device_scanned", "")),
+                    last_assistant_reply=str(data.get("last_assistant_reply", "")),
                     notes=list(data.get("notes", []))[-10:],
                     chat_history=clean_hist,
                 )
@@ -214,6 +216,7 @@ class AIBrainMemory:
                 "total_freed_lifetime": self.total_freed_lifetime,
                 "cleanup_sessions": self.cleanup_sessions,
                 "last_device_scanned": self.last_device_scanned,
+                "last_assistant_reply": self.last_assistant_reply[:400],
                 "notes": self.notes[-10:],
                 "chat_history": self.chat_history[-12:],
             }
@@ -221,11 +224,19 @@ class AIBrainMemory:
         except Exception:
             pass
 
+    def record_spoken_reply(self, assistant_text: str, path: Path = MEMORY_FILE) -> None:
+        a = " ".join(assistant_text.split()).strip()
+        if not a:
+            return
+        self.last_assistant_reply = a[:400]
+        self.save(path=path)
+
     def record_turn(self, user_text: str, assistant_text: str, path: Path = MEMORY_FILE) -> None:
         u = " ".join(user_text.split()).strip()
         a = " ".join(assistant_text.split()).strip()
         if not u or not a:
             return
+        self.last_assistant_reply = a[:400]
         self.chat_history = [*self.chat_history, {"user": u[:280], "assistant": a[:360]}][-12:]
         self.save(path=path)
 
@@ -367,7 +378,7 @@ class WindowsVoiceGuide:
                         if is_voiced:
                             voiced_hits += 1
                             gap_miss = 0
-                            if voiced_hits >= 5:
+                            if voiced_hits >= 7:
                                 triggered = True
                                 break
                         else:
@@ -667,8 +678,8 @@ def _analyze_pcm16_speech(
     low_ratio = low_sq / max(total_sq, 1.0)
     zcr = crossings / float(max(1, n - 1))
 
-    # Reject transient knocks/claps (crest > 5.8) and broadband cough/hiss bursts (low_ratio < 0.34 or zcr > 0.25)
-    is_speech_band = (crest <= 5.8) and (low_ratio >= 0.34) and (0.01 <= zcr <= 0.25)
+    # Reject transient knocks/claps (crest > 5.2) and broadband cough/hiss bursts (low_ratio < 0.38 or zcr > 0.24)
+    is_speech_band = (crest <= 5.2) and (low_ratio >= 0.38) and (0.01 <= zcr <= 0.24)
     if not is_speech_band or len(lp_decim) < 60:
         return (rms, False, False)
 
@@ -701,7 +712,7 @@ def _analyze_pcm16_speech(
                 if best_corr >= 0.72:
                     break
 
-    return (rms, best_corr >= 0.50, is_speech_band)
+    return (rms, best_corr >= 0.56, is_speech_band)
 
 
 def _record_mic_wav_vad(
@@ -737,13 +748,13 @@ def _record_mic_wav_vad(
         captured_blocks: list[bytes] = []
         heard_voice = False
         voiced_start = 0
-        band_start = 0
+        voiced_blocks_in_utt = 0
         silent_blocks = 0
         max_blocks = max(30, int(max_sec / block_dur))
         wait_limit_blocks = max(25, int(min(max_sec - 2.0, 10.5) / block_dur))
 
         ambient_samples: list[float] = []
-        speech_gate = 65.0
+        speech_gate = 75.0
         with sd.RawInputStream(device=dev_arg, samplerate=use_sr, channels=1, dtype="int16", blocksize=block_frames) as stream:
             for idx in range(max_blocks):
                 if cancel_event is not None and cancel_event.is_set():
@@ -754,7 +765,7 @@ def _record_mic_wav_vad(
                     rms0 = _pcm16_rms(raw)
                     ambient_samples.append(rms0)
                     avg_amb = sum(ambient_samples) / len(ambient_samples)
-                    speech_gate = max(60.0, min(200.0, avg_amb * 1.85))
+                    speech_gate = max(75.0, min(220.0, avg_amb * 1.95))
                     pre_roll.append(raw)
                     continue
                 rms, is_voiced, is_band = _analyze_pcm16_speech(raw, sample_rate=use_sr, min_rms=speech_gate)
@@ -764,15 +775,12 @@ def _record_mic_wav_vad(
                         pre_roll.pop(0)
                     if is_voiced:
                         voiced_start += 1
-                        band_start += 1
-                    elif is_band:
-                        band_start += 1
                     else:
-                        # Ignore sharp knocks, clicks & cough turbulence — never false-start or cut listening!
+                        # Strictly ignore coughs, knocks, and non-language noises while idle!
                         voiced_start = 0
-                        band_start = 0
-                    if voiced_start >= 2 or (band_start >= 4 and rms >= speech_gate * 1.15):
+                    if voiced_start >= 3:
                         heard_voice = True
+                        voiced_blocks_in_utt = voiced_start
                         silent_blocks = 0
                         captured_blocks.extend(pre_roll)
                         pre_roll.clear()
@@ -780,7 +788,10 @@ def _record_mic_wav_vad(
                         return (False, "__TIMEOUT__")
                 else:
                     captured_blocks.append(raw)
-                    if is_voiced or (is_band and rms >= speech_gate * 0.65) or rms >= speech_gate * 0.90:
+                    if is_voiced:
+                        voiced_blocks_in_utt += 1
+                        silent_blocks = 0
+                    elif is_band and rms >= speech_gate * 0.70:
                         silent_blocks = 0
                     else:
                         silent_blocks += 1
@@ -789,7 +800,7 @@ def _record_mic_wav_vad(
 
         if cancel_event is not None and cancel_event.is_set():
             return (False, "__CANCELLED__")
-        if not heard_voice or len(captured_blocks) < 4:
+        if not heard_voice or len(captured_blocks) < 6 or voiced_blocks_in_utt < 4:
             return (False, "__TIMEOUT__")
 
         full_pcm = b"".join(captured_blocks)
@@ -1132,8 +1143,33 @@ def _describe_file_context(item: object, lang: str) -> str:
     return "স্টোরেজ ফোল্ডার" if lang == "bn" else "storage folder"
 
 
+def is_repeat_last_query(query: str) -> bool:
+    """Return True if the user missed or didn't understand what the assistant just said and asks it to repeat."""
+    q = query.lower().strip()
+    if any(p in q for p in ("ছিলাম", "ছিলে", "আগে", "আগের", "earlier", "previous", "before", "पहले", "पिछली")) and not any(
+        x in q for x in ("আরেকবার", "আর একবার", "বুঝ", "শুনতে", "কিভাবে বললে", "কীভাবে বললে")
+    ):
+        return False
+    return any(
+        k in q
+        for k in (
+            "কি বললে", "কী বললে", "কি বলছো", "কী বলছো", "কি বলছ?", "কী বলছ?", "কি বলছ!", "কী বলছ!",
+            "কি বললো", "কী বললো", "কি বলছে", "কী বলছে", "কি বলছেন", "কী বলছেন", "কি বলেছ", "কী বলেছ",
+            "কিভাবে বললে", "কীভাবে বললে",
+            "আরেকবার", "আর একবার", "বুঝতে পারলাম না", "বুঝতে পারছি না", "বুঝতে পারিনি", "বুঝলাম না",
+            "বুঝিনি", "বুঝি নি", "বুঝি নাই", "শুনতে পেলাম না", "শুনতে পাইনি", "শুনতে পাই নাই", "আবার বল",
+            "what did you say", "what were you saying", "say again", "say that again",
+            "come again", "repeat that", "pardon", "didn't understand", "did not understand",
+            "didn't catch", "did not catch", "couldn't hear", "could not hear",
+            "क्या बोला", "कह रहे थे", "समझ नहीं", "फिर से बोलो", "दोबारा बोलो", "सुना नहीं",
+        )
+    ) or q.endswith(("কি বলছ", "কী বলছ"))
+
+
 def is_history_recall_query(query: str) -> bool:
-    """Return True if the user is asking what was discussed earlier in conversation."""
+    """Return True if the user asks to repeat the last reply or recall earlier conversation turns."""
+    if is_repeat_last_query(query):
+        return True
     q = query.lower().strip()
     return any(
         k in q
@@ -1212,9 +1248,24 @@ def build_vip_voice_reply(
         hi_cap = f"{who}मैं इस ऐप के अंदर स्मार्ट स्कैन, डिवाइस हैक चेक, डुप्लीकेट फ़ोटो/फ़ाइलें, बैटरी, डेटा यूज़ेज, UPI प्रोटेक्टर और बैकअप वॉल्ट में मदद कर सकता हूँ—ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है।"
         return (bn_cap if lang == "bn" else hi_cap if lang == "hi" else en_cap, en_cap, None, None)
 
-    # 1d. Conversation History / Recall / Repeat previous discussion
+    # 1d. Repeat missed reply & Conversation History recall
     if is_history_recall_query(q):
         hist = list(getattr(memory, "chat_history", []) or []) if memory else []
+        last_spoken = str(getattr(memory, "last_assistant_reply", "") or "").strip() if memory else ""
+        if not last_spoken and hist:
+            last_spoken = hist[-1].get("assistant", "").strip()
+
+        if is_repeat_last_query(q):
+            if last_spoken:
+                bn_rep = f"আমি এই কথা বলছিলাম আপনাকে: '{last_spoken}'।"
+                hi_rep = f"मैं आपसे यही कह रहा था: '{last_spoken}'।"
+                en_rep = f"Here is what I just said: '{last_spoken}'."
+                return (bn_rep if lang == "bn" else hi_rep if lang == "hi" else en_rep, en_rep, None, None)
+            bn_none = "আমি এখনো নতুন কিছু বলিনি—বলুন, স্মার্ট স্ক্যান, ফটো, ভিডিও নাকি হ্যাক চেক করে দেব?"
+            hi_none = "मैंने अभी कुछ नहीं कहा—बताइए स्मार्ट स्कैन, फ़ोटो या हैक चेक में क्या मदद करूँ?"
+            en_none = "I haven't spoken a reply yet — ask me about Smart Scan, storage, photos, or security!"
+            return (bn_none if lang == "bn" else hi_none if lang == "hi" else en_none, en_none, None, None)
+
         if hist:
             last_t = hist[-1]
             lu = last_t.get("user", "")
@@ -1224,6 +1275,10 @@ def build_vip_voice_reply(
             hi_rec = f"हम इस बारे में बात कर रहे थे—इससे पहले आपने पूछा था: '{lu}', और मैंने कहा था: '{la}'।"
             en_rec = f"We were talking about this—earlier you asked '{lu}', and I replied: '{la}'."
             return (bn_rec if lang == "bn" else hi_rec if lang == "hi" else en_rec, en_rec, None, None)
+        if last_spoken:
+            bn_sp = f"একটু আগে আমি বলেছিলাম: '{last_spoken}'। আর কিছু জানতে চাইলে বলুন।"
+            en_sp = f"Just now I said: '{last_spoken}'. Ask me anything else anytime."
+            return (bn_sp if lang == "bn" else en_sp, en_sp, None, None)
         bn_empty = "এখনো কোনো আগের কথোপকথন জমা নেই—এখন থেকে আপনার প্রতিটি কথা আমি মনে রাখব।"
         hi_empty = "अभी तक पिछली बातचीत सहेजी नहीं गई है—अब से मैं हमारी बातचीत याद रखूँगा।"
         en_empty = "We haven't had an earlier exchange saved yet, but I'll remember our conversation from now on."

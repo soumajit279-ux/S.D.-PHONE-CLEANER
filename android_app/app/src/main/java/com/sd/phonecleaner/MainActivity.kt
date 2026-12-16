@@ -141,8 +141,8 @@ private fun isHumanVoiceFrame(
     val crest = peak / rms.coerceAtLeast(1e-6)
     val lowRatio = lowSq / totalSq.coerceAtLeast(1.0)
     val zcr = crossings.toDouble() / (length - 1).coerceAtLeast(1)
-    // Reject impulses/knocks (crest > 5.8) and broadband cough/noise hiss (lowRatio < 0.34 or high zcr)
-    if (crest > 5.8 || lowRatio < 0.34 || zcr < 0.01 || zcr > 0.25 || decimLen < 60) {
+    // Reject impulses/knocks (crest > 5.0) and broadband cough/noise hiss (lowRatio < 0.38 or high zcr)
+    if (crest > 5.0 || lowRatio < 0.38 || zcr < 0.01 || zcr > 0.24 || decimLen < 60) {
         return false
     }
 
@@ -178,7 +178,7 @@ private fun isHumanVoiceFrame(
             }
         }
     }
-    return bestCorr >= 0.50
+    return bestCorr >= 0.56
 }
 
 class MainActivity : ComponentActivity() {
@@ -644,7 +644,7 @@ fun SDPhoneCleanerApp() {
                     if (isHumanVoiceFrame(frame, read, sampleRate = sampleRate, minRms = 1750.0)) {
                         hotFrames++
                         missFrames = 0
-                        if (hotFrames >= 6) {
+                        if (hotFrames >= 8) {
                             bargeInRunning.set(false)
                             break
                         }
@@ -653,7 +653,7 @@ fun SDPhoneCleanerApp() {
                         if (missFrames >= 2) hotFrames = 0
                     }
                 }
-                val triggered = !bargeInRunning.get() && hotFrames >= 6
+                val triggered = !bargeInRunning.get() && hotFrames >= 8
                 try { aec?.release() } catch (_: Throwable) {}
                 try { rec.stop() } catch (_: Throwable) {}
                 try { rec.release() } catch (_: Throwable) {}
@@ -725,6 +725,11 @@ fun SDPhoneCleanerApp() {
 
     fun speakAi(text: String, stateOverride: AiBrainState = aiState) {
         val spokenText = normalizeTtsPronunciation(text, stateOverride.languageCode)
+        val cleanDisplay = text.trim()
+        if (cleanDisplay.isNotEmpty() && !isRepeatLastReplyQuery(cleanDisplay) && !cleanDisplay.startsWith("আমি এই কথা বলছিলাম") && !cleanDisplay.startsWith("Here is what I just said")) {
+            lastSpokenPersistent = cleanDisplay
+            saveLastAiReply(context, cleanDisplay)
+        }
         if (!stateOverride.aiEnabled || !ttsReady || spokenText.isBlank()) {
             if (liveMicOn) scheduleAutoRelisten(320L)
             return
@@ -847,6 +852,7 @@ fun SDPhoneCleanerApp() {
 
     var lastHeardText by remember { mutableStateOf<String?>(null) }
     var lastAiReply by remember { mutableStateOf<String?>(null) }
+    var lastSpokenPersistent by remember { mutableStateOf(loadLastAiReply(context)) }
     var chatHistory by remember { mutableStateOf(loadChatHistory(context)) }
     var launchGreetingSpoken by remember { mutableStateOf(false) }
     var requestSmartScanTick by remember { mutableStateOf(0) }
@@ -967,13 +973,34 @@ fun SDPhoneCleanerApp() {
             }
             isHistoryRecallQuery(spoken) -> {
                 val hist = chatHistory
-                if (hist.isNotEmpty()) {
+                val prevReply = (lastAiReply ?: lastSpokenPersistent).ifBlank { hist.lastOrNull()?.assistant ?: "" }.trim()
+                if (isRepeatLastReplyQuery(spoken)) {
+                    if (prevReply.isNotEmpty()) {
+                        when (lang) {
+                            "bn" -> "আমি এই কথা বলছিলাম আপনাকে: '$prevReply'।"
+                            "hi" -> "मैं आपसे यही कह रहा था: '$prevReply'।"
+                            else -> "Here is what I just said: '$prevReply'."
+                        }
+                    } else {
+                        when (lang) {
+                            "bn" -> "আমি এখনো নতুন কিছু বলিনি—বলুন, স্মার্ট স্ক্যান, ফটো, ভিডিও নাকি হ্যাক চেক করে দেব?"
+                            "hi" -> "मैंने अभी कुछ नहीं कहा—बताइए स्मार्ट स्कैन, फ़ोटो या हैक चेक में क्या मदद करूँ?"
+                            else -> "I haven't spoken a reply yet — ask me about Smart Scan, storage, photos, or security!"
+                        }
+                    }
+                } else if (hist.isNotEmpty()) {
                     val last = hist.last()
                     val earlier = if (hist.size > 1) " এর আগেও আমরা '${hist[hist.size - 2].user}' নিয়ে কথা বলছিলাম।" else ""
                     when (lang) {
                         "bn" -> "আমরা এই নিয়ে কথা বলছিলাম—এর আগে আপনি জিজ্ঞাসা করেছিলেন: '${last.user}', আর আমি বলেছিলাম: '${last.assistant}'।$earlier"
                         "hi" -> "हम इस बारे में बात कर रहे थे—इससे पहले आपने पूछा था: '${last.user}', और मैंने कहा था: '${last.assistant}'।"
                         else -> "We were talking about this—earlier you asked '${last.user}', and I replied: '${last.assistant}'."
+                    }
+                } else if (prevReply.isNotEmpty()) {
+                    when (lang) {
+                        "bn" -> "একটু আগে আমি বলেছিলাম: '$prevReply'। আর কিছু জানতে চাইলে বলুন।"
+                        "hi" -> "थोड़ी देर पहले मैंने कहा था: '$prevReply'।"
+                        else -> "Just now I said: '$prevReply'."
                     }
                 } else {
                     when (lang) {
@@ -1316,6 +1343,7 @@ fun SDPhoneCleanerApp() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLocaleTag(aiState.languageCode))
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLocaleTag(aiState.languageCode))
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 750L)
             }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
@@ -1355,13 +1383,14 @@ fun SDPhoneCleanerApp() {
                     micListeningNow = false
                     micConsecutiveErrors = 0
                     val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-                    if (scores != null && scores.isNotEmpty() && scores[0] > 0.01f && scores[0] < 0.25f) {
+                    if (scores != null && scores.isNotEmpty() && scores[0] > 0.01f && scores[0] < 0.42f) {
                         if (liveMicOn) scheduleAutoRelisten(320L)
                         return
                     }
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
                     val trimmed = spoken.trim()
-                    if (trimmed.length >= 2 && !trimmed.all { it.isDigit() }) {
+                    val fillerNoises = setOf("uh", "um", "ah", "eh", "oh", "hmm", "hm", "mm", "হুম", "উম", "আহ", "হু", "অ", "আ")
+                    if (trimmed.length >= 2 && !trimmed.all { it.isDigit() } && trimmed.lowercase() !in fillerNoises) {
                         dispatchVoiceCommand(trimmed)
                     } else if (liveMicOn) {
                         scheduleAutoRelisten(320L)
@@ -1540,6 +1569,13 @@ fun SDPhoneCleanerApp() {
                     speakSpaceSummaryAfterScan = false
                     val report = buildSpaceBreakdownReply(merged, dupGroups, deviceSpace, aiState.languageCode)
                     lastAiReply = report
+                    lastSpokenPersistent = report
+                    saveLastAiReply(context, report)
+                    val lu = lastHeardText
+                    if (!lu.isNullOrBlank() && !isHistoryRecallQuery(lu)) {
+                        val nextH = (chatHistory + ChatTurn(lu, report)).takeLast(12)
+                        chatHistory = nextH; saveChatHistory(context, nextH)
+                    }
                     speakAi(report)
                 }
                 val pendingCat = speakCategoryAfterScan
@@ -1547,6 +1583,13 @@ fun SDPhoneCleanerApp() {
                     speakCategoryAfterScan = null
                     val detail = buildCategoryDetailReply(pendingCat, merged, aiState.languageCode)
                     lastAiReply = detail
+                    lastSpokenPersistent = detail
+                    saveLastAiReply(context, detail)
+                    val lu = lastHeardText
+                    if (!lu.isNullOrBlank() && !isHistoryRecallQuery(lu)) {
+                        val nextH = (chatHistory + ChatTurn(lu, detail)).takeLast(12)
+                        chatHistory = nextH; saveChatHistory(context, nextH)
+                    }
                     speakAi(detail)
                 }
             } catch (e: Throwable) {
@@ -1645,6 +1688,13 @@ fun SDPhoneCleanerApp() {
             cachedApps = apps
             val msg = buildAppsSummaryReply(apps, aiState.languageCode)
             lastAiReply = msg
+            lastSpokenPersistent = msg
+            saveLastAiReply(context, msg)
+            val lu = lastHeardText
+            if (!lu.isNullOrBlank() && !isHistoryRecallQuery(lu)) {
+                val nextH = (chatHistory + ChatTurn(lu, msg)).takeLast(12)
+                chatHistory = nextH; saveChatHistory(context, nextH)
+            }
             speakAi(msg)
         }
     }
@@ -1670,6 +1720,13 @@ fun SDPhoneCleanerApp() {
                 }
             }
             lastAiReply = msg
+            lastSpokenPersistent = msg
+            saveLastAiReply(context, msg)
+            val lu = lastHeardText
+            if (!lu.isNullOrBlank() && !isHistoryRecallQuery(lu)) {
+                val nextH = (chatHistory + ChatTurn(lu, msg)).takeLast(12)
+                chatHistory = nextH; saveChatHistory(context, nextH)
+            }
             speakAi(msg)
         }
     }

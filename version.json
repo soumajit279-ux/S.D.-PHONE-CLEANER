@@ -1,11 +1,11 @@
 {
-  "version": "4.3.19",
-  "version_code": 28,
-  "android_build": 39,
-  "android_version": "4.3.19",
-  "title": "S.D.PHONE CLEANER v4.3.19 — Persistent AI Conversation Recall + 4x Faster Windows Parallel Downloader",
-  "notes": "Adds persistent multi-turn AI conversation memory on both Windows 11 and Android so asking what you said earlier or previous questions recalls the actual recent exchange. Upgrades Windows updates to 4-thread HTTP Range parallel downloads (with 512 KB chunks) and trims unused Qt/stdlib PyInstaller modules for faster Windows downloads.",
+  "version": "4.3.20",
+  "version_code": 29,
+  "android_build": 40,
+  "android_version": "4.3.20",
+  "title": "S.D.PHONE CLEANER v4.3.20 — Repeat Missed Replies + Persistent AI Memory Across Windows 11 & Android",
+  "notes": "Adds smart missed-speech repeat ('কি বললে?', 'কী বলছো?', 'আরেকবার বলো', 'বুঝতে পারলাম না', 'say that again') and cross-session persistent last-reply + conversation recall across Windows 11 and Android, saving startup greetings, Q&A, and deferred scan reports cleanly alongside 18 international languages and 4x faster parallel updates.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.19/S.D.PHONE_CLEANER_Windows11_App.exe",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.19/SD_PHONE_CLEANER.apk"
+  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.20/S.D.PHONE_CLEANER_Windows11_App.exe",
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.20/SD_PHONE_CLEANER.apk"
 }

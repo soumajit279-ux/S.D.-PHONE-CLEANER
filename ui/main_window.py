@@ -370,6 +370,8 @@ class MainWindow(QMainWindow):
         self.refresh_devices()
         greet, greet_en = time_of_day_greeting_pair(self.ai_memory)
         self.lbl_ai_advice.setText(f"🤖 {greet}")
+        if auto_check_updates:
+            self.ai_memory.record_spoken_reply(greet)
         if auto_check_updates and self.voice_guide.enabled:
             QTimer.singleShot(350, lambda g=greet, ge=greet_en: self.voice_guide.speak(g, english_fallback=ge))
         if auto_check_updates:
@@ -1497,6 +1499,7 @@ class MainWindow(QMainWindow):
         advice, en_advice = analyze_in_app_screen_pair(self.stack.currentIndex(), self.current_scan, self.ai_memory)
         self.lbl_ai_advice.setText(f"🤖 AI Screen Advisor: {advice}")
         if speak:
+            self.ai_memory.record_spoken_reply(advice)
             self.voice_guide.speak(advice, english_fallback=en_advice)
 
     def switch_page(self, idx: int) -> None:
