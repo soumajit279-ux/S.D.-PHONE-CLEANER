@@ -282,6 +282,8 @@ fun SDPhoneCleanerApp() {
     var pendingMediaBackups by remember { mutableStateOf<List<BackupDeletedItem>>(emptyList()) }
     var aiState by remember { mutableStateOf(loadAiBrainState(context)) }
     var showAiDialog by remember { mutableStateOf(!aiState.signedIn) }
+    var showAskAiDialog by remember { mutableStateOf(false) }
+    var askAiInput by remember { mutableStateOf("") }
 
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
@@ -314,8 +316,13 @@ fun SDPhoneCleanerApp() {
             val loc = when (stateOverride.languageCode) {
                 "bn" -> Locale("bn", "IN")
                 "hi" -> Locale("hi", "IN")
+                "ta" -> Locale("ta", "IN")
+                "te" -> Locale("te", "IN")
+                "mr" -> Locale("mr", "IN")
                 "es" -> Locale("es", "ES")
                 "ar" -> Locale("ar", "SA")
+                "fr" -> Locale("fr", "FR")
+                "de" -> Locale("de", "DE")
                 else -> Locale("en", "IN")
             }
             tts.language = loc
@@ -356,19 +363,25 @@ fun SDPhoneCleanerApp() {
         return when (st.languageCode) {
             "bn" -> {
                 val g = mapOf("morning" to "শুভ সকাল", "afternoon" to "শুভ দুপুর", "evening" to "শুভ সন্ধ্যা", "night" to "শুভ রাত্রি")[slot]!!
-                "$g$who! আমি আপনার এস ডি এআই অ্যাসিস্ট্যান্ট।"
+                "$g$who! বলুন, ফটো, স্ক্যান বা হ্যাক চেক কী করব?"
             }
             "hi" -> {
                 val g = mapOf("morning" to "सुप्रभात", "afternoon" to "शुभ दोपहर", "evening" to "शुभ संध्या", "night" to "शुभ रात्रि")[slot]!!
-                "$g$who! मैं एस डी एआई असिस्टेंट हूँ।"
+                "$g$who! बताइए क्या चेक करना है?"
             }
+            "ta" -> "வணக்கம்$who! S.D. PHONE CLEANER தயார்."
+            "te" -> "నమస్కారం$who! S.D. PHONE CLEANER సిద్ధంగా ఉంది."
+            "mr" -> "नमस्कार$who! S.D. PHONE CLEANER तयार आहे."
             "es" -> {
                 val g = mapOf("morning" to "Buenos días", "afternoon" to "Buenas tardes", "evening" to "Buenas tardes", "night" to "Buenas noches")[slot]!!
                 "$g$who! Bienvenido a S.D. Phone Cleaner."
             }
+            "ar" -> "مرحباً$who! مساعد S.D. Phone Cleaner جاهز."
+            "fr" -> "Bonjour$who! S.D. Phone Cleaner est prêt."
+            "de" -> "Hallo$who! S.D. Phone Cleaner ist bereit."
             else -> {
                 val g = mapOf("morning" to "Good morning", "afternoon" to "Good afternoon", "evening" to "Good evening", "night" to "Good night")[slot]!!
-                "$g$who! Welcome to S.D. Phone Cleaner."
+                "$g$who! Ask me to Smart Scan, Hack Check, or inspect Duplicates."
             }
         }
     }
@@ -376,8 +389,13 @@ fun SDPhoneCleanerApp() {
     fun speechLocaleTag(code: String): String = when (code) {
         "bn" -> "bn-IN"
         "hi" -> "hi-IN"
+        "ta" -> "ta-IN"
+        "te" -> "te-IN"
+        "mr" -> "mr-IN"
         "es" -> "es-ES"
         "ar" -> "ar-SA"
+        "fr" -> "fr-FR"
+        "de" -> "de-DE"
         else -> "en-IN"
     }
 
@@ -422,6 +440,34 @@ fun SDPhoneCleanerApp() {
                 aiState = upd
                 saveAiBrainState(context, upd)
                 "हाँ बिल्कुल! अब से मैं हिंदी में बात करूँगा। बताइए क्या चेक करना है?"
+            }
+            "tamil" in spoken || "தமிழ்" in spoken -> {
+                val upd = aiState.copy(languageCode = "ta"); aiState = upd; saveAiBrainState(context, upd)
+                "சரி, இப்போது தமிழ் மொழியில் பேசுகிறேன். என்ன சரிபார்க்க வேண்டும்?"
+            }
+            "telugu" in spoken || "తెలుగు" in spoken -> {
+                val upd = aiState.copy(languageCode = "te"); aiState = upd; saveAiBrainState(context, upd)
+                "సరే, ఇప్పుడు తెలుగులో మాట్లాడుతున్నాను. ఏమి చెక్ చేయాలి?"
+            }
+            "marathi" in spoken || "मराठी" in spoken -> {
+                val upd = aiState.copy(languageCode = "mr"); aiState = upd; saveAiBrainState(context, upd)
+                "होय, आता मी मराठीत बोलत आहे. काय तपासू?"
+            }
+            "french" in spoken || "français" in spoken -> {
+                val upd = aiState.copy(languageCode = "fr"); aiState = upd; saveAiBrainState(context, upd)
+                "D'accord, je parle français maintenant. Que souhaitez-vous analyser ?"
+            }
+            "german" in spoken || "deutsch" in spoken -> {
+                val upd = aiState.copy(languageCode = "de"); aiState = upd; saveAiBrainState(context, upd)
+                "Verstanden, ich spreche jetzt Deutsch. Was soll ich prüfen?"
+            }
+            "spanish" in spoken || "español" in spoken -> {
+                val upd = aiState.copy(languageCode = "es"); aiState = upd; saveAiBrainState(context, upd)
+                "¡Claro! Ahora hablo en español. ¿Qué quieres revisar?"
+            }
+            "arabic" in spoken || "العربية" in spoken -> {
+                val upd = aiState.copy(languageCode = "ar"); aiState = upd; saveAiBrainState(context, upd)
+                "حسناً، سأتحدث بالعربية الآن. ماذا تريد أن أفحص؟"
             }
             "what can you do" in spoken || "who are you" in spoken || "capabilities" in spoken || "help" in spoken || "feature" in spoken ||
                 "কী করতে পারো" in spoken || "কি করতে পারো" in spoken || "কী পারো" in spoken || "কি পারো" in spoken || "কি কি" in spoken || "কী কী" in spoken || "তুমি কে" in spoken || "সাহায্য" in spoken ||
@@ -613,12 +659,31 @@ fun SDPhoneCleanerApp() {
                 override fun onError(error: Int) {
                     micListeningNow = false
                     liveMicOn = false
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                        error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                        error == SpeechRecognizer.ERROR_CLIENT ||
+                        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                    ) {
+                        try {
+                            val popup = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLocaleTag(aiState.languageCode))
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLocaleTag(aiState.languageCode))
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak in ${aiState.languageCode.uppercase()}...")
+                            }
+                            voiceCommandLauncher.launch(popup)
+                        } catch (_: Exception) {
+                            lastHeardText = null
+                            lastAiReply = if (aiState.languageCode == "bn") "শুনতে পাইনি—মাইকে আবার বলুন বা 💬 আইকনে লিখে জিজ্ঞেস করুন।" else "Didn't catch that — tap Mic or 💬 Ask to type."
+                        }
+                    }
                 }
                 override fun onResults(results: Bundle?) {
                     micListeningNow = false
                     liveMicOn = false
                     val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-                    if (scores != null && scores.isNotEmpty() && scores[0] >= 0f && scores[0] < 0.42f) {
+                    if (scores != null && scores.isNotEmpty() && scores[0] > 0.01f && scores[0] < 0.22f) {
                         return
                     }
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
@@ -676,10 +741,9 @@ fun SDPhoneCleanerApp() {
         }
     }
 
-    LaunchedEffect(ttsReady) {
-        if (ttsReady && aiState.signedIn && aiState.aiEnabled) {
-            delay(350)
-            speakAi(timeGreeting(aiState))
+    LaunchedEffect(aiState.languageCode, aiState.signedIn) {
+        if (aiState.signedIn && lastAiReply.isNullOrBlank()) {
+            lastAiReply = timeGreeting(aiState)
         }
     }
 
@@ -1076,6 +1140,10 @@ fun SDPhoneCleanerApp() {
                             }
                         }
                     },
+                    onAskText = {
+                        askAiInput = ""
+                        showAskAiDialog = true
+                    },
                     onConfig = { showAiDialog = true }
                 )
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -1372,6 +1440,56 @@ fun SDPhoneCleanerApp() {
             previewPool = pool,
             onNavigateItem = { previewItem = it },
             onDismiss = { previewItem = null }
+        )
+    }
+
+    if (showAskAiDialog) {
+        AlertDialog(
+            onDismissRequest = { showAskAiDialog = false },
+            containerColor = Color.White,
+            icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(30.dp)) },
+            title = { Text("Ask S.D. AI (${aiState.languageCode.uppercase()})", color = DeepBlue, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = askAiInput,
+                        onValueChange = { askAiInput = it },
+                        placeholder = {
+                            Text(
+                                if (aiState.languageCode == "bn") "লিখুন: তুমি কী করতে পারো? / ফোন হ্যাক?"
+                                else "Ask: What can you do? / Hack check / Photos...",
+                                fontSize = 12.sp
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        if (aiState.languageCode == "bn") "উদাহরণ: তুমি আমার জন্য কী করতে পারো?, স্মার্ট স্ক্যান, ফোন হ্যাক চেক"
+                        else "Examples: What can you do?, Smart Scan, Hack Check, Duplicates",
+                        fontSize = 11.sp,
+                        color = Color(0xFF64748B)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                    onClick = {
+                        val q = askAiInput.trim()
+                        showAskAiDialog = false
+                        if (q.isNotBlank()) {
+                            val ans = handleVoiceInput(q)
+                            lastHeardText = q
+                            lastAiReply = ans
+                            speakAi(ans)
+                        }
+                    }
+                ) { Text("Ask") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAskAiDialog = false }) { Text("Close") }
+            }
         )
     }
 
@@ -2844,6 +2962,7 @@ private fun AiCopilotBanner(
     onSpeak: () -> Unit,
     onToggleMute: () -> Unit,
     onMic: () -> Unit,
+    onAskText: () -> Unit,
     onConfig: () -> Unit
 ) {
     Surface(
@@ -2876,6 +2995,9 @@ private fun AiCopilotBanner(
                     tint = if (aiEnabled) Color(0xFF38BDF8) else Color(0xFFFCA5A5),
                     modifier = Modifier.size(19.dp)
                 )
+            }
+            IconButton(onClick = onAskText, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "Ask AI Text", tint = Color(0xFFBAE6FD), modifier = Modifier.size(17.dp))
             }
             if (aiEnabled) {
                 IconButton(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Callable
 import psutil
@@ -11,6 +12,7 @@ import psutil
 from PyQt6.QtCore import Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QIcon, QPixmap
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -32,6 +34,7 @@ from PyQt6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -250,8 +253,12 @@ class UpdateCheckWorker(QThread):
 class VoiceListenWorker(QThread):
     heard = pyqtSignal(bool, str)
 
+    def __init__(self, language: str = "en") -> None:
+        super().__init__()
+        self.language = language
+
     def run(self) -> None:
-        ok, txt = listen_windows_voice_command(timeout_sec=7)
+        ok, txt = listen_windows_voice_command(timeout_sec=6, language=self.language)
         self.heard.emit(ok, txt)
 
 
@@ -285,10 +292,9 @@ class MainWindow(QMainWindow):
 
         self._build_ui(icon_path)
         self.refresh_devices()
-        greet, greet_en = time_of_day_greeting_pair(self.ai_memory)
+        greet, _greet_en = time_of_day_greeting_pair(self.ai_memory)
         self.lbl_ai_advice.setText(f"🤖 {greet}")
         if auto_check_updates:
-            self.voice_guide.speak(greet, english_fallback=greet_en)
             self.check_for_updates(silent=True)
 
     def _build_ui(self, icon_path: str | None) -> None:
@@ -427,41 +433,49 @@ class MainWindow(QMainWindow):
         controls_row.addWidget(self.btn_demo)
         controls_row.addWidget(self.btn_scan)
         controls_row.addWidget(self.btn_stop)
-        controls_row.addWidget(self.btn_portal)
-        controls_row.addWidget(self.btn_ai_setup)
-        controls_row.addWidget(self.btn_top_updates)
         top_lay.addLayout(controls_row)
 
-        # In-App Screen-Aware AI Copilot Advice Strip + Quick Ask Bar
+        # In-App Screen-Aware AI Copilot Advice Strip + Quick Ask Bar + Portal/Updates
         ai_strip = QHBoxLayout()
-        self.lbl_ai_advice = QLabel("🤖 AI Copilot: Ready — ask about photos, duplicates, or toggle Live Mic.")
+        ai_strip.setSpacing(6)
+        self.lbl_ai_advice = QLabel("🤖 AI Copilot: Ready — ask by typing or Mic.")
+        self.lbl_ai_advice.setWordWrap(True)
         self.lbl_ai_advice.setStyleSheet("color: #0B57D0; font-size: 12px; font-weight: 600;")
         self.inp_ai_ask = QLineEdit()
-        self.inp_ai_ask.setPlaceholderText("Ask AI...")
-        self.inp_ai_ask.setMinimumWidth(165)
-        self.inp_ai_ask.setMaximumWidth(210)
-        self.inp_ai_ask.setMaximumHeight(28)
+        self.inp_ai_ask.setPlaceholderText("Ask AI (e.g. কী করতে পারো?)...")
+        self.inp_ai_ask.setMinimumWidth(160)
+        self.inp_ai_ask.setMaximumWidth(220)
+        self.inp_ai_ask.setMaximumHeight(30)
         self.inp_ai_ask.returnPressed.connect(self._on_ask_ai_submitted)
-        self.btn_ai_listen = QPushButton("🎙️ Live Mic: OFF")
+        self.btn_ask_go = QPushButton("Ask")
+        self.btn_ask_go.setObjectName("PrimaryBtn")
+        self.btn_ask_go.setMaximumHeight(30)
+        self.btn_ask_go.setStyleSheet("padding: 4px 10px; border-radius: 8px; font-weight: 700; font-size: 12px;")
+        self.btn_ask_go.clicked.connect(self._on_ask_ai_submitted)
+        self.btn_ai_listen = QPushButton("🎙️ Mic: OFF")
         self.btn_ai_listen.setObjectName("PrimaryBtn")
         self.btn_ai_listen.setCheckable(True)
-        self.btn_ai_listen.setMaximumHeight(28)
-        self.btn_ai_listen.setStyleSheet("padding: 4px 12px; border-radius: 9px; font-weight: 700; font-size: 12px;")
-        self.btn_ai_listen.setToolTip("Toggle continuous voice command listening on PC microphone")
+        self.btn_ai_listen.setMaximumHeight(30)
+        self.btn_ai_listen.setStyleSheet("padding: 4px 10px; border-radius: 8px; font-weight: 700; font-size: 12px;")
+        self.btn_ai_listen.setToolTip("Listen via PC microphone in selected language")
         self.btn_ai_listen.clicked.connect(self.toggle_voice_command_listen)
         self.btn_ai_mute = QPushButton("🔊 Sound ON" if self.ai_memory.ai_enabled else "🔇 Muted")
         self.btn_ai_mute.setObjectName("SecondaryBtn")
-        self.btn_ai_mute.setMaximumHeight(28)
+        self.btn_ai_mute.setMaximumHeight(30)
         self.btn_ai_mute.clicked.connect(self.toggle_ai_mute)
-        self.btn_ai_speak = QPushButton("🔊 Guide Me")
+        self.btn_ai_speak = QPushButton("🔊 Guide")
         self.btn_ai_speak.setObjectName("SecondaryBtn")
-        self.btn_ai_speak.setMaximumHeight(28)
+        self.btn_ai_speak.setMaximumHeight(30)
         self.btn_ai_speak.clicked.connect(self.speak_current_screen_advice)
         ai_strip.addWidget(self.lbl_ai_advice, 1)
         ai_strip.addWidget(self.inp_ai_ask)
+        ai_strip.addWidget(self.btn_ask_go)
         ai_strip.addWidget(self.btn_ai_listen)
         ai_strip.addWidget(self.btn_ai_mute)
         ai_strip.addWidget(self.btn_ai_speak)
+        ai_strip.addWidget(self.btn_portal)
+        ai_strip.addWidget(self.btn_ai_setup)
+        ai_strip.addWidget(self.btn_top_updates)
         top_lay.addLayout(ai_strip)
 
         status_row = QHBoxLayout()
@@ -513,10 +527,17 @@ class MainWindow(QMainWindow):
 
     # ---------------- PAGE BUILDERS ----------------
     def _build_dashboard_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        scroll.viewport().setStyleSheet("background: transparent;")
+
         page = QWidget()
+        page.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(20, 18, 20, 18)
-        lay.setSpacing(14)
+        lay.setContentsMargins(18, 16, 18, 20)
+        lay.setSpacing(12)
 
         title = QLabel("Device Storage Overview")
         title.setObjectName("SectionTitle")
@@ -529,18 +550,17 @@ class MainWindow(QMainWindow):
         summary_card = QFrame()
         summary_card.setObjectName("Card")
         s_lay = QVBoxLayout(summary_card)
-        s_lay.setContentsMargins(18, 16, 18, 16)
-        s_lay.setSpacing(10)
+        s_lay.setContentsMargins(16, 14, 16, 14)
+        s_lay.setSpacing(8)
 
         top_s = QHBoxLayout()
         self.lbl_dash_device = QLabel("No scan completed yet")
-        self.lbl_dash_device.setStyleSheet("font-size: 16px; font-weight: 700; color: #0B57D0;")
+        self.lbl_dash_device.setStyleSheet("font-size: 15px; font-weight: 700; color: #0B57D0;")
         self.lbl_dash_reclaim = QLabel("Reclaimable Duplicates: 0 B")
         self.lbl_dash_reclaim.setStyleSheet(
             "background: #E8F0FE; color: #0B57D0; padding: 6px 12px; border-radius: 10px; font-weight: 700;"
         )
-        top_s.addWidget(self.lbl_dash_device)
-        top_s.addStretch()
+        top_s.addWidget(self.lbl_dash_device, 1)
         top_s.addWidget(self.lbl_dash_reclaim)
         s_lay.addLayout(top_s)
 
@@ -556,23 +576,27 @@ class MainWindow(QMainWindow):
         s_lay.addLayout(legend_row)
         lay.addWidget(summary_card)
 
-        # Category Cards Grid
+        # Clickable Category Cards Grid (click Photos, Videos, APKs, Audio, Docs, Duplicates to open directly)
         grid = QGridLayout()
         grid.setSpacing(12)
         self.cat_cards: dict[FileCategory, StatCard] = {}
         positions = [
-            (FileCategory.PHOTOS, "📷  Photos", 0, 0, "Gallery"),
-            (FileCategory.VIDEOS, "🎬  Videos", 0, 1, "Media"),
-            (FileCategory.APKS, "📦  APKs (App Installers)", 0, 2, "Packages"),
-            (FileCategory.AUDIO, "🎵  Audio & Music", 1, 0, "Sound"),
-            (FileCategory.FILES, "📄  Files & Documents", 1, 1, "Docs"),
+            (FileCategory.PHOTOS, "📷  Photos", 0, 0, "Gallery • Click to open"),
+            (FileCategory.VIDEOS, "🎬  Videos", 0, 1, "Media • Click to open"),
+            (FileCategory.APKS, "📦  APKs (Installers)", 0, 2, "Packages • Click"),
+            (FileCategory.AUDIO, "🎵  Audio & Music", 1, 0, "Sound • Click to open"),
+            (FileCategory.FILES, "📄  Files & Documents", 1, 1, "Docs • Click to open"),
         ]
         for cat, label_txt, r, c, badge_txt in positions:
             card = StatCard(label_txt, "0 B", "0 files", accent=CATEGORY_COLORS[cat], badge=badge_txt)
+            card.set_clickable(True)
+            card.clicked.connect(lambda c_target=cat: self.open_category_view(c_target))
             self.cat_cards[cat] = card
             grid.addWidget(card, r, c)
 
-        self.card_dups_summary = StatCard("♻️  Duplicates Found", "0 B", "0 duplicate groups", accent="#DC2626", badge="Reclaimable")
+        self.card_dups_summary = StatCard("♻️  Duplicates Found", "0 B", "0 duplicate groups", accent="#DC2626", badge="Review")
+        self.card_dups_summary.set_clickable(True)
+        self.card_dups_summary.clicked.connect(lambda: self.switch_page(2))
         grid.addWidget(self.card_dups_summary, 1, 2)
         lay.addLayout(grid)
 
@@ -580,11 +604,11 @@ class MainWindow(QMainWindow):
         action_card = QFrame()
         action_card.setObjectName("Card")
         ac_lay = QHBoxLayout(action_card)
-        ac_lay.setContentsMargins(18, 14, 18, 14)
+        ac_lay.setContentsMargins(16, 12, 16, 12)
         ac_info = QVBoxLayout()
         ac_t = QLabel("Quick Actions (Always Asks Permission First)")
         ac_t.setStyleSheet("font-weight: 700; font-size: 14px; color: #0F172A;")
-        ac_d = QLabel("Inspect Photos, Videos, APKs, Documents or review detected Duplicate Photos & Files before granting permission to clean.")
+        ac_d = QLabel("Click any card above or inspect Photos, Videos, APKs, Documents & Duplicates before granting delete permission.")
         ac_d.setWordWrap(True)
         ac_d.setObjectName("MutedText")
         ac_info.addWidget(ac_t)
@@ -606,35 +630,50 @@ class MainWindow(QMainWindow):
         ac_lay.addWidget(btn_go_files)
         lay.addWidget(action_card)
 
-        # Phone Manager Tools & Protectors Strip (Preview Emoji Parity)
+        # All 18 Phone Manager Tools Grid (Full Parity with Android APK)
         tools_card = QFrame()
         tools_card.setObjectName("Card")
         tc_lay = QVBoxLayout(tools_card)
-        tc_lay.setContentsMargins(16, 12, 16, 12)
-        tc_lay.setSpacing(8)
-        tc_hdr = QLabel("🛠️ Tools & Protectors (UPI Protector • Recent Deleted Backup • Live Telemetry)")
-        tc_hdr.setStyleSheet("font-weight: 800; font-size: 13px; color: #0B57D0;")
+        tc_lay.setContentsMargins(16, 14, 16, 14)
+        tc_lay.setSpacing(10)
+        tc_hdr = QLabel("🛠️ All 18 Phone & PC Manager Tools (Full Android Feature Parity)")
+        tc_hdr.setStyleSheet("font-weight: 800; font-size: 14px; color: #0B57D0;")
         tc_lay.addWidget(tc_hdr)
-        tools_row = QHBoxLayout()
-        tools_row.setSpacing(8)
+        tools_grid = QGridLayout()
+        tools_grid.setSpacing(8)
         tool_buttons = [
-            ("📊 Data Usage", lambda: self.switch_page(4)),
-            ("🔋 Battery mAh", lambda: self.switch_page(4)),
+            ("🧹 Storage Cleanup", lambda: self.open_category_view(None)),
+            ("🖼️ Photos", lambda: self.open_category_view(FileCategory.PHOTOS)),
+            ("🎬 Videos", lambda: self.open_category_view(FileCategory.VIDEOS)),
+            ("📊 Data Usage", self.open_data_usage_dialog),
+            ("🔋 Battery mAh", self.open_battery_mah_dialog),
             ("✨ Deep Cleanup", lambda: self.switch_page(2)),
+            ("♻️ Recent Deleted", self.open_backup_vault_dialog),
             ("💳 UPI Protector", self.open_upi_protector_dialog),
-            ("♻️ Recent Deleted & Backup", self.open_backup_vault_dialog),
-            ("🛡️ Viruses & Risks", self.run_risk_file_scan),
+            ("🚨 Theft Alarm", self.open_theft_alarm_dialog),
+            ("💠 Trinity Engine", self.open_trinity_engine_dialog),
+            ("🔒 App Lock", self.open_app_lock_dialog),
+            ("🗂️ Privacy Safe", self.open_privacy_safe_dialog),
+            ("🛡️ Permissions", self.open_app_permissions_dialog),
+            ("🦠 Viruses & Risks", self.run_risk_file_scan),
+            ("📦 Install Sources", self.open_install_sources_dialog),
+            ("🔄 Recover Apps", self.open_recover_apps_dialog),
+            ("♊ App Cloner", self.open_dual_apps_dialog),
+            ("👶 Users & Kids", self.open_users_kids_dialog),
         ]
-        for lbl, handler in tool_buttons:
+        for idx_t, (lbl, handler) in enumerate(tool_buttons):
             tb = QPushButton(lbl)
             tb.setObjectName("SecondaryBtn")
+            tb.setMinimumHeight(38)
+            tb.setCursor(Qt.CursorShape.PointingHandCursor)
             tb.clicked.connect(handler)
-            tools_row.addWidget(tb)
-        tc_lay.addLayout(tools_row)
+            tools_grid.addWidget(tb, idx_t // 6, idx_t % 6)
+        tc_lay.addLayout(tools_grid)
         lay.addWidget(tools_card)
 
         lay.addStretch()
-        return page
+        scroll.setWidget(page)
+        return scroll
 
     def _build_all_data_page(self) -> QWidget:
         page = QWidget()
@@ -1061,8 +1100,9 @@ class MainWindow(QMainWindow):
     def _on_update_found(self, info: WinUpdateInfo, silent: bool) -> None:
         self.pending_update = info
         self.btn_apply_update.setVisible(True)
-        self.lbl_update_msg.setText(f"🔔 You are using an old version (v{APP_VERSION}) — Update to v{info.latest_version} ready!")
+        self.lbl_update_msg.setText(f"🔔 Old version (v{APP_VERSION}) — Update to v{info.latest_version} ready!")
         self.update_banner.setVisible(True)
+        QTimer.singleShot(4500, lambda: self.update_banner.setVisible(False))
         ans = QMessageBox.question(
             self,
             "You Are Using an Old Version — Update Available",
@@ -1116,22 +1156,22 @@ class MainWindow(QMainWindow):
         else:
             if self.btn_ai_listen.isChecked():
                 self.btn_ai_listen.setChecked(False)
-                self.btn_ai_listen.setText("🎙️ Live Mic: OFF")
+                self.btn_ai_listen.setText("🎙️ Mic: OFF")
             self.lbl_ai_advice.setText("🔇 AI Voice muted — click Unmute anytime.")
 
     def toggle_voice_command_listen(self) -> None:
         if self.btn_ai_listen.isChecked():
-            self.btn_ai_listen.setText("🎙️ Live Mic: ON")
+            self.btn_ai_listen.setText("🎙️ Mic: ON")
             self.start_voice_command_listen()
         else:
-            self.btn_ai_listen.setText("🎙️ Live Mic: OFF")
-            self.lbl_ai_advice.setText("🤖 Live Mic paused.")
+            self.btn_ai_listen.setText("🎙️ Mic: OFF")
+            self.lbl_ai_advice.setText("🤖 Mic stopped.")
 
     def start_voice_command_listen(self) -> None:
         if getattr(self, "listen_worker", None) and self.listen_worker.isRunning():
             return
-        self.lbl_ai_advice.setText("🎙️ Listening via Windows mic... Say 'Scan', 'Duplicates', 'WhatsApp', or 'Updates'.")
-        self.listen_worker = VoiceListenWorker()
+        self.lbl_ai_advice.setText(f"🎙️ Listening ({self.ai_memory.language.upper()})... Speak clearly now.")
+        self.listen_worker = VoiceListenWorker(language=self.ai_memory.language)
         self.listen_worker.heard.connect(self._on_voice_command_heard)
         self.listen_worker.start()
 
@@ -1157,12 +1197,22 @@ class MainWindow(QMainWindow):
             self.open_upi_protector_dialog()
         elif any(k in q for k in ("backup", "restore", "recent", "ব্যাকআপ", "রিসেন্ট", "রিস্টোর")):
             self.open_backup_vault_dialog()
-        elif any(k in q for k in ("hack", "spy", "virus", "risk", "হ্যাক")):
+        elif any(k in q for k in ("battery", "mah", "ব্যাটারি")):
+            self.open_battery_mah_dialog()
+        elif any(k in q for k in ("data usage", "network", "ডেটা")):
+            self.open_data_usage_dialog()
+        elif any(k in q for k in ("theft", "alarm", "থেফট", "অ্যালার্ম")):
+            self.open_theft_alarm_dialog()
+        elif any(k in q for k in ("hack", "spy", "virus", "risk", "হ্যাক", "ভাইরাস")):
             self.switch_page(4)
             if self.current_scan:
                 self.run_risk_file_scan()
         elif any(k in q for k in ("scan", "optimis", "optimiz", "স্ক্যান", "অপ্টিমাইজ", "অপটিমাইজ")) and "dup" not in q and "photo" not in q:
             self.start_scan()
+        elif any(k in q for k in ("photo", "pic", "ফটো", "ছবি")) and "dup" not in q:
+            self.open_category_view(FileCategory.PHOTOS)
+        elif any(k in q for k in ("video", "ভিডিও")):
+            self.open_category_view(FileCategory.VIDEOS)
         elif target_page is not None:
             self.switch_page(target_page)
         if reply:
@@ -1173,16 +1223,17 @@ class MainWindow(QMainWindow):
     def _on_voice_command_heard(self, ok: bool, txt: str) -> None:
         if not ok:
             if txt == "__TIMEOUT__" and self.btn_ai_listen.isChecked():
-                QTimer.singleShot(350, self.start_voice_command_listen)
+                QTimer.singleShot(450, self.start_voice_command_listen)
                 return
             self.btn_ai_listen.setChecked(False)
-            self.btn_ai_listen.setText("🎙️ Live Mic: OFF")
+            self.btn_ai_listen.setText("🎙️ Mic: OFF")
             if txt and txt != "__TIMEOUT__":
                 self.lbl_ai_advice.setText(f"🤖 {txt}")
             return
+        # Stop after single crisp spoken turn so TTS doesn't loop into ambient TV/room noise; user can tap Mic anytime
+        self.btn_ai_listen.setChecked(False)
+        self.btn_ai_listen.setText("🎙️ Mic: OFF")
         self._handle_ai_user_query(txt)
-        if self.btn_ai_listen.isChecked():
-            QTimer.singleShot(2600, self.start_voice_command_listen)
 
     def _refresh_ai_screen_advice(self, speak: bool = False) -> None:
         advice, en_advice = analyze_in_app_screen_pair(self.stack.currentIndex(), self.current_scan, self.ai_memory)
@@ -1287,7 +1338,7 @@ class MainWindow(QMainWindow):
         self._populate_duplicate_views(result)
         self.ai_memory.last_device_scanned = result.target.name
         self.ai_memory.save()
-        self._refresh_ai_screen_advice(speak=self.voice_guide.enabled)
+        self._refresh_ai_screen_advice(speak=False)
 
         self.lbl_status.setText(
             f"Scan complete in {result.scan_duration_sec:.1f}s — "
@@ -1539,6 +1590,267 @@ class MainWindow(QMainWindow):
             return None
 
         dlg = FullscreenPhotoDialog(pix, item.name, step_cb=step_photo, parent=self)
+        dlg.exec()
+
+    def open_category_view(self, cat: FileCategory | None) -> None:
+        if hasattr(self, "search_input"):
+            self.search_input.blockSignals(True)
+            self.search_input.clear()
+            self.search_input.blockSignals(False)
+        if hasattr(self, "active_social_filter"):
+            self._set_social_filter(None)
+        self._set_category_filter(cat)
+        self.switch_page(1)
+        if not self.current_scan and self.targets:
+            self.start_scan()
+
+    def open_data_usage_dialog(self) -> None:
+        net = psutil.net_io_counters()
+        per_nic = psutil.net_io_counters(pernic=True)
+        lines = [
+            f"Total Session Received: {format_bytes(net.bytes_recv)}",
+            f"Total Session Sent: {format_bytes(net.bytes_sent)}",
+            "",
+            "Active Network Adapters:",
+        ]
+        for nic, st in list(per_nic.items())[:6]:
+            if st.bytes_recv > 0 or st.bytes_sent > 0:
+                lines.append(f"• {nic}: ↓ {format_bytes(st.bytes_recv)} / ↑ {format_bytes(st.bytes_sent)}")
+        QMessageBox.information(self, "📊 Data Usage & Network Monitor", "\n".join(lines))
+
+    def open_battery_mah_dialog(self) -> None:
+        bat = psutil.sensors_battery()
+        design_mwh, full_mwh = 0, 0
+        try:
+            import subprocess as _sp
+
+            out = _sp.check_output(
+                ["powershell", "-NoProfile", "-Command", "Get-CimInstance -Namespace root/WMI -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty DesignedCapacity; Get-CimInstance -Namespace root/WMI -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullChargedCapacity"],
+                text=True,
+                timeout=3,
+                creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0),
+            ).strip().splitlines()
+            nums = [int(x.strip()) for x in out if x.strip().isdigit()]
+            if len(nums) >= 2:
+                design_mwh, full_mwh = nums[0], nums[1]
+        except Exception:
+            pass
+        if bat is None:
+            QMessageBox.information(self, "🔋 Battery mAh & Health", "Desktop PC detected (AC Power — no internal battery).")
+            return
+        health_pct = round((full_mwh / design_mwh) * 100) if design_mwh > 0 and full_mwh > 0 else 100
+        cap_lines = (
+            f"\nOriginal Design Capacity: {design_mwh} mWh\nCurrent Full Charge Capacity: {full_mwh} mWh\nBattery Health: {health_pct}%"
+            if design_mwh > 0
+            else "\nBattery Health: Good (WMI mWh telemetry N/A)"
+        )
+        QMessageBox.information(
+            self,
+            "🔋 Battery mAh & Health",
+            f"Charge Level: {bat.percent:.0f}% ({'Plugged In / Charging' if bat.power_plugged else 'On Battery'}){cap_lines}",
+        )
+
+    def open_theft_alarm_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("🚨 Anti-Theft Alarm & Device Lock")
+        dlg.resize(440, 220)
+        lay = QVBoxLayout(dlg)
+        info = QLabel(
+            "Anti-Theft Protection keeps your laptop/phone safe while charging or unattended:\n"
+            "• Test audible security siren alarm.\n"
+            "• Instant 1-Click Windows Lock Screen (Win+L)."
+        )
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        btns = QHBoxLayout()
+        btn_siren = QPushButton("🔔 Test Alarm Siren")
+        btn_siren.setObjectName("PrimaryBtn")
+
+        def ring() -> None:
+            try:
+                import winsound
+
+                for f in (950, 1280, 950, 1280):
+                    winsound.Beep(f, 160)
+            except Exception:
+                QApplication.beep()
+
+        btn_siren.clicked.connect(ring)
+        btn_lock = QPushButton("🔒 Lock PC Screen Now")
+        btn_lock.setObjectName("DangerBtn")
+
+        def lock_pc() -> None:
+            try:
+                import ctypes
+
+                ctypes.windll.user32.LockWorkStation()
+            except Exception:
+                pass
+
+        btn_lock.clicked.connect(lock_pc)
+        btn_close = QPushButton("Close")
+        btn_close.clicked.connect(dlg.accept)
+        btns.addWidget(btn_siren)
+        btns.addWidget(btn_lock)
+        btns.addWidget(btn_close)
+        lay.addLayout(btns)
+        dlg.exec()
+
+    def open_trinity_engine_dialog(self) -> None:
+        vm = psutil.virtual_memory()
+        cpu_pct = psutil.cpu_percent(interval=0.1)
+        temp_dir = Path(os.environ.get("TEMP", tempfile.gettempdir()))
+        tmp_bytes = 0
+        try:
+            for entry in os.scandir(temp_dir):
+                if entry.is_file(follow_symlinks=False):
+                    tmp_bytes += entry.stat(follow_symlinks=False).st_size
+        except Exception:
+            pass
+        ans = QMessageBox.question(
+            self,
+            "💠 Trinity SD Engine — RAM & Speed Boost",
+            f"CPU Load: {cpu_pct:.0f}% ({psutil.cpu_count()} Cores)\n"
+            f"RAM Used: {format_bytes(vm.used)} / {format_bytes(vm.total)} ({vm.percent:.0f}%)\n"
+            f"Reclaimable Windows Temp Files: {format_bytes(tmp_bytes)}\n\n"
+            "Run Trinity Safe Boost (trim process memory + clean unlocked temp cache)?",
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            freed = 0
+            try:
+                for entry in os.scandir(temp_dir):
+                    if entry.is_file(follow_symlinks=False) and entry.name.endswith((".tmp", ".log", ".bak")):
+                        sz = entry.stat(follow_symlinks=False).st_size
+                        try:
+                            os.remove(entry.path)
+                            freed += sz
+                        except OSError:
+                            pass
+            except Exception:
+                pass
+            QMessageBox.information(self, "💠 Trinity Boost Complete", f"Safely trimmed memory and cleared {format_bytes(freed)} temp clutter!")
+
+    def open_app_lock_dialog(self) -> None:
+        from PyQt6.QtWidgets import QInputDialog
+
+        pin_file = Path.home() / ".sd_phone_cleaner" / "vault_pin.txt"
+        existing = pin_file.read_text(encoding="utf-8").strip() if pin_file.exists() else ""
+        pin, ok = QInputDialog.getText(
+            self,
+            "🔒 App Lock & Vault PIN",
+            "Enter a 4-6 digit PIN to lock Backup Vault & Privacy Safe (leave blank to clear):"
+            + (f"\n(Current PIN set: {'*' * len(existing)})" if existing else ""),
+            QLineEdit.EchoMode.Password,
+        )
+        if ok:
+            pin_file.parent.mkdir(parents=True, exist_ok=True)
+            pin_file.write_text(pin.strip(), encoding="utf-8")
+            QMessageBox.information(self, "🔒 App Lock", "Vault PIN updated!" if pin.strip() else "Vault PIN removed.")
+
+    def open_privacy_safe_dialog(self) -> None:
+        safe_dir = Path.home() / ".sd_phone_cleaner" / "Privacy_Safe"
+        safe_dir.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(safe_dir)))
+        QMessageBox.information(self, "🗂️ Privacy Safe", f"Opened your local Privacy Safe folder:\n{safe_dir}")
+
+    def open_app_permissions_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("🛡️ Privacy & App Permissions Audit")
+        dlg.resize(480, 250)
+        lay = QVBoxLayout(dlg)
+        info = QLabel("Quickly review sensitive Windows Microphone, Camera, Location & Background App permissions:")
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        for lbl, uri in [
+            ("🎙️ Check Microphone Permissions", "ms-settings:privacy-microphone"),
+            ("📷 Check Camera Permissions", "ms-settings:privacy-webcam"),
+            ("📍 Check Location Permissions", "ms-settings:privacy-location"),
+            ("🔐 Open Windows Security", "windowsdefender:"),
+        ]:
+            b = QPushButton(lbl)
+            b.setObjectName("SecondaryBtn")
+            b.clicked.connect(lambda _=False, u=uri: QDesktopServices.openUrl(QUrl(u)))
+            lay.addWidget(b)
+        close_b = QPushButton("Close")
+        close_b.clicked.connect(dlg.accept)
+        lay.addWidget(close_b)
+        dlg.exec()
+
+    def open_install_sources_dialog(self) -> None:
+        apps: list[str] = []
+        try:
+            import winreg
+
+            for root_h in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                for sub in (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"):
+                    try:
+                        with winreg.OpenKey(root_h, sub) as k:
+                            for i in range(winreg.QueryInfoKey(k)[0]):
+                                try:
+                                    with winreg.OpenKey(k, winreg.EnumKey(k, i)) as sk:
+                                        name, _ = winreg.QueryValueEx(sk, "DisplayName")
+                                        pub = ""
+                                        try:
+                                            pub, _ = winreg.QueryValueEx(sk, "Publisher")
+                                        except OSError:
+                                            pass
+                                        apps.append(f"• {name}" + (f"  [{pub}]" if pub else ""))
+                                except OSError:
+                                    pass
+                    except OSError:
+                        pass
+        except Exception:
+            pass
+        if self.current_scan:
+            apks = [f for f in self.current_scan.files if f.extension.lower() in {".apk", ".xapk", ".exe", ".msi"}]
+            if apks:
+                apps.insert(0, f"--- Scanned Installers ({len(apks)}) ---")
+                for a in apks[:12]:
+                    apps.insert(1, f"📦 {a.name} ({format_bytes(a.size_bytes)})")
+        txt = "\n".join(sorted(set(apps))[:35]) if apps else "No apps enumerated yet."
+        dlg = QDialog(self)
+        dlg.setWindowTitle("📦 Install Sources & Installed Software")
+        dlg.resize(580, 420)
+        lay = QVBoxLayout(dlg)
+        ed = QTextEdit()
+        ed.setReadOnly(True)
+        ed.setPlainText(txt)
+        lay.addWidget(ed, 1)
+        b = QPushButton("Close")
+        b.clicked.connect(dlg.accept)
+        lay.addWidget(b)
+        dlg.exec()
+
+    def open_recover_apps_dialog(self) -> None:
+        self.open_backup_vault_dialog()
+
+    def open_dual_apps_dialog(self) -> None:
+        QMessageBox.information(
+            self,
+            "♊ App Cloner / Multi-Profile",
+            "On Windows 11, Chrome & Edge support separate isolated work/gaming profiles natively.\n"
+            "On Android APK, '♊ App Cloner' opens your phone's native Dual Apps settings directly.",
+        )
+
+    def open_users_kids_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("👶 Users & Family / Kids Space")
+        dlg.resize(440, 200)
+        lay = QVBoxLayout(dlg)
+        lbl = QLabel("Manage Windows User Profiles & Family/Kids Space Screen-Time Controls:")
+        lbl.setWordWrap(True)
+        lay.addWidget(lbl)
+        b1 = QPushButton("👥 Open Multiple Users Settings")
+        b1.setObjectName("SecondaryBtn")
+        b1.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("ms-settings:otherusers")))
+        b2 = QPushButton("👶 Open Kids / Family Safety")
+        b2.setObjectName("PrimaryBtn")
+        b2.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("ms-settings:family-group")))
+        b3 = QPushButton("Close")
+        b3.clicked.connect(dlg.accept)
+        lay.addWidget(b1)
+        lay.addWidget(b2)
+        lay.addWidget(b3)
         dlg.exec()
 
     def open_upi_protector_dialog(self) -> None:

@@ -1,11 +1,20 @@
-"""Offline Windows 11 Multilingual AI Voice Assistant with Voice Personas, Screen Awareness & Brain Memory."""
+"""Offline + Online Neural-Fallback Windows 11 Multilingual AI Voice Assistant & Brain Memory."""
 
 from __future__ import annotations
 
+import array
+import ctypes
 import json
+import math
 import os
+import re
 import subprocess
+import tempfile
 import threading
+import time
+import urllib.parse
+import urllib.request
+import wave
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -19,8 +28,27 @@ SUPPORTED_LANGUAGES = [
     ("en", "English"),
     ("bn", "বাংলা (Bengali)"),
     ("hi", "हिन्दी (Hindi)"),
+    ("ta", "தமிழ் (Tamil)"),
+    ("te", "తెలుగు (Telugu)"),
+    ("mr", "मराठी (Marathi)"),
     ("es", "Español (Spanish)"),
+    ("ar", "العربية (Arabic)"),
+    ("fr", "Français (French)"),
+    ("de", "Deutsch (German)"),
 ]
+
+BCP47_LOCALE = {
+    "en": "en-IN",
+    "bn": "bn-IN",
+    "hi": "hi-IN",
+    "ta": "ta-IN",
+    "te": "te-IN",
+    "mr": "mr-IN",
+    "es": "es-ES",
+    "ar": "ar-SA",
+    "fr": "fr-FR",
+    "de": "de-DE",
+}
 
 VOICE_PERSONAS = [
     ("female_warm", "Ananya (Female • Natural)", "Female", 0),
@@ -32,8 +60,6 @@ VOICE_PERSONAS = [
 
 def clean_spoken_name(name: str, email: str = "") -> str:
     """Strip digits, domains, and punctuation from account names (e.g. Soumajit279 -> Soumajit)."""
-    import re
-
     src = name.strip() if name and name.strip() else (email.split("@", 1)[0] if email else "")
     before_at = src.split("@", 1)[0]
     cleaned = re.sub(r"[0-9]+", " ", before_at)
@@ -42,6 +68,34 @@ def clean_spoken_name(name: str, email: str = "") -> str:
     if not tokens:
         return ""
     return " ".join(t[:1].upper() + t[1:] for t in tokens)
+
+
+def _split_tts_chunks(text: str, max_len: int = 165) -> list[str]:
+    clean = " ".join(text.split()).strip()
+    if not clean:
+        return []
+    parts = re.split(r"(?<=[।.!?])\s+", clean)
+    chunks: list[str] = []
+    cur = ""
+    for p in parts:
+        if len(p) > max_len:
+            words = p.split()
+            for w in words:
+                if len(cur) + len(w) + 1 <= max_len:
+                    cur = (cur + " " + w).strip()
+                else:
+                    if cur:
+                        chunks.append(cur)
+                    cur = w[:max_len]
+        elif len(cur) + len(p) + 1 <= max_len:
+            cur = (cur + " " + p).strip()
+        else:
+            if cur:
+                chunks.append(cur)
+            cur = p
+    if cur:
+        chunks.append(cur)
+    return chunks
 
 
 @dataclass
@@ -100,13 +154,15 @@ class AIBrainMemory:
 
 
 class WindowsVoiceGuide:
-    """Non-blocking multilingual AI voice guide using native Windows SpeechSynthesizer."""
+    """Non-blocking multilingual AI voice guide with real native Bengali/Hindi/global MP3 TTS + SAPI fallback."""
 
     def __init__(self, enabled: bool = True, memory: AIBrainMemory | None = None) -> None:
         self.memory = memory or AIBrainMemory.load()
         self.enabled = enabled and self.memory.ai_enabled and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
+        self._stop_event = threading.Event()
+        self._active_alias: str | None = None
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = enabled and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
@@ -116,6 +172,7 @@ class WindowsVoiceGuide:
             self.stop()
 
     def stop(self) -> None:
+        self._stop_event.set()
         with self._lock:
             if self._proc and self._proc.poll() is None:
                 try:
@@ -123,11 +180,73 @@ class WindowsVoiceGuide:
                 except Exception:
                     pass
                 self._proc = None
+            if self._active_alias and os.name == "nt":
+                try:
+                    ctypes.windll.winmm.mciSendStringW(f"stop {self._active_alias}", None, 0, 0)
+                    ctypes.windll.winmm.mciSendStringW(f"close {self._active_alias}", None, 0, 0)
+                except Exception:
+                    pass
+                self._active_alias = None
+
+    def _play_online_multilingual_tts(self, text: str, lang_code: str) -> bool:
+        """Speak natively in Bengali/Hindi/10 languages using Google TTS + built-in Windows winmm.dll."""
+        if os.name != "nt":
+            return False
+        chunks = _split_tts_chunks(text, max_len=165)
+        if not chunks:
+            return False
+        tl = lang_code if lang_code in BCP47_LOCALE else "en"
+        winmm = ctypes.windll.winmm
+        tmp_dir = tempfile.gettempdir()
+        for idx, chunk in enumerate(chunks):
+            if self._stop_event.is_set() or not self.enabled:
+                return True
+            mp3_path = os.path.join(tmp_dir, f"sd_tts_{os.getpid()}_{int(time.time() * 1000)}_{idx}.mp3")
+            alias = f"sdtts_{os.getpid()}_{idx}"
+            try:
+                q = urllib.parse.quote(chunk)
+                tts_url = f"https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl={tl}&q={q}"
+                req = urllib.request.Request(tts_url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    audio_bytes = resp.read()
+                if not audio_bytes or len(audio_bytes) < 256:
+                    return False
+                Path(mp3_path).write_bytes(audio_bytes)
+                if self._stop_event.is_set():
+                    return True
+                with self._lock:
+                    self._active_alias = alias
+                buf = ctypes.create_unicode_buffer(256)
+                rc = winmm.mciSendStringW(f'open "{mp3_path}" type mpegvideo alias {alias}', buf, 255, 0)
+                if rc != 0:
+                    return False
+                winmm.mciSendStringW(f"play {alias} wait", None, 0, 0)
+                winmm.mciSendStringW(f"close {alias}", None, 0, 0)
+            except Exception:
+                return False
+            finally:
+                with self._lock:
+                    if self._active_alias == alias:
+                        self._active_alias = None
+                try:
+                    if os.path.exists(mp3_path):
+                        os.remove(mp3_path)
+                except OSError:
+                    pass
+        return True
 
     def speak(self, message: str, english_fallback: str | None = None) -> None:
-        """Speak guidance aloud asynchronously with true Male/Female Windows voice + SSML pitch."""
+        """Speak naturally aloud without clipping/funny pitches (native Bengali/multilingual online + SAPI offline fallback)."""
         if not self.enabled or not message.strip():
             return
+        self.stop()
+        self._stop_event.clear()
+
+        lang_prefix = self.memory.language if self.memory.language in BCP47_LOCALE else "en"
+        primary_text = " ".join(message.split())[:420]
+        fallback_text = " ".join((english_fallback or message).split())[:320]
+        has_non_ascii = any(ord(ch) > 127 for ch in primary_text)
+
         gender = "Female"
         rate = 0
         pitch_pct = "+0%"
@@ -143,40 +262,36 @@ class WindowsVoiceGuide:
                     pitch_pct = "+2%"
                 break
 
-        primary_text = " ".join(message.split())[:320]
-        fallback_text = " ".join((english_fallback or message).split())[:320]
-        has_non_ascii = any(ord(ch) > 127 for ch in primary_text)
-        lang_prefix = self.memory.language if self.memory.language in ("bn", "hi", "es") else "en"
-
-        ps_cmd = (
-            "Add-Type -AssemblyName System.Speech; "
-            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-            "$voices = $s.GetInstalledVoices(); "
-            "$pTxt = [System.Security.SecurityElement]::Escape($env:SD_SPEAK_PRIMARY); "
-            "$fTxt = [System.Security.SecurityElement]::Escape($env:SD_SPEAK_FALLBACK); "
-            f"$exactLang = $voices | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Culture.Name -like '{lang_prefix}*' -and ($_.VoiceInfo.Gender.ToString() -eq '{gender}') }} | Select-Object -First 1; "
-            "if ($exactLang) { $s.SelectVoice($exactLang.VoiceInfo.Name); $txt = $pTxt; } "
-            "else { "
-            f"  $gMatch = $voices | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Gender.ToString() -eq '{gender}' }} | Select-Object -First 1; "
-            "  if ($gMatch) { $s.SelectVoice($gMatch.VoiceInfo.Name) }; "
-            f"  $hasNonAscii = {'$true' if has_non_ascii else '$false'}; "
-            f"  $hasLocalPack = ($voices | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Culture.Name -like '{lang_prefix}*' }} | Measure-Object).Count -gt 0; "
-            "  $txt = if ($hasNonAscii -and -not $hasLocalPack) { $fTxt } else { $pTxt }; "
-            "}; "
-            "if ($txt) { "
-            f"  $s.Rate = {rate}; "
-            f"  $ssml = \"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><prosody pitch='{pitch_pct}'>$txt</prosody></speak>\"; "
-            "  try { $s.SpeakSsml($ssml) } catch { $s.Speak($txt) } "
-            "}"
-        )
-
         def _worker() -> None:
+            # 1. Try authentic native TTS in the selected language (speaks real Bangla/Hindi/etc.)
+            if self._play_online_multilingual_tts(primary_text, lang_prefix):
+                return
+            if self._stop_event.is_set() or not self.enabled:
+                return
+
+            # 2. Offline fallback via native Windows System.Speech
+            ps_cmd = (
+                "Add-Type -AssemblyName System.Speech; "
+                "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                "$voices = $s.GetInstalledVoices(); "
+                "$pTxt = [System.Security.SecurityElement]::Escape($env:SD_SPEAK_PRIMARY); "
+                "$fTxt = [System.Security.SecurityElement]::Escape($env:SD_SPEAK_FALLBACK); "
+                f"$exactLang = $voices | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Culture.Name -like '{lang_prefix}*' -and ($_.VoiceInfo.Gender.ToString() -eq '{gender}') }} | Select-Object -First 1; "
+                "if ($exactLang) { $s.SelectVoice($exactLang.VoiceInfo.Name); $txt = $pTxt; } "
+                "else { "
+                f"  $gMatch = $voices | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Gender.ToString() -eq '{gender}' }} | Select-Object -First 1; "
+                "  if ($gMatch) { $s.SelectVoice($gMatch.VoiceInfo.Name) }; "
+                f"  $hasNonAscii = {'$true' if has_non_ascii else '$false'}; "
+                f"  $hasLocalPack = ($voices | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Culture.Name -like '{lang_prefix}*' }} | Measure-Object).Count -gt 0; "
+                "  $txt = if ($hasNonAscii -and -not $hasLocalPack) { $fTxt } else { $pTxt }; "
+                "}; "
+                "if ($txt) { "
+                f"  $s.Rate = {rate}; "
+                f"  $ssml = \"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><prosody pitch='{pitch_pct}'>$txt</prosody></speak>\"; "
+                "  try { $s.SpeakSsml($ssml) } catch { $s.Speak($txt) } "
+                "}"
+            )
             with self._lock:
-                if self._proc and self._proc.poll() is None:
-                    try:
-                        self._proc.terminate()
-                    except Exception:
-                        pass
                 try:
                     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                     env = os.environ.copy()
@@ -195,31 +310,182 @@ class WindowsVoiceGuide:
         threading.Thread(target=_worker, daemon=True).start()
 
 
-def listen_windows_voice_command(timeout_sec: int = 7) -> tuple[bool, str]:
-    """Listen once via native Windows SpeechRecognitionEngine and return (ok, text_or_status)."""
+def _pcm16_rms(pcm_bytes: bytes) -> float:
+    if len(pcm_bytes) < 2:
+        return 0.0
+    samples = array.array("h")
+    usable = len(pcm_bytes) - (len(pcm_bytes) % 2)
+    samples.frombytes(pcm_bytes[:usable])
+    if not samples:
+        return 0.0
+    total = sum(s * s for s in samples)
+    return math.sqrt(total / len(samples))
+
+
+def _record_mic_wav_vad(max_sec: float = 5.5) -> tuple[bool, bytes | str]:
+    """Capture 16kHz 16-bit mono WAV bytes with voice-activity detection (zero PyAudio required)."""
+    try:
+        import sounddevice as sd
+
+        target_sr = 16000
+        try:
+            dev_info = sd.query_devices(kind="input")
+            dev_sr = int(float(dev_info.get("default_samplerate", 16000)))
+        except Exception:
+            dev_sr = 16000
+
+        use_sr = target_sr
+        try:
+            sd.check_input_settings(samplerate=target_sr, channels=1, dtype="int16")
+        except Exception:
+            use_sr = dev_sr
+
+        block_dur = 0.1
+        block_frames = max(160, int(use_sr * block_dur))
+        recorded_blocks: list[bytes] = []
+        heard_voice = False
+        silent_blocks = 0
+        max_blocks = max(10, int(max_sec / block_dur))
+
+        with sd.RawInputStream(samplerate=use_sr, channels=1, dtype="int16", blocksize=block_frames) as stream:
+            for idx in range(max_blocks):
+                data, _overflow = stream.read(block_frames)
+                raw = bytes(data)
+                rms = _pcm16_rms(raw)
+                recorded_blocks.append(raw)
+                if rms >= 240.0:
+                    heard_voice = True
+                    silent_blocks = 0
+                elif heard_voice:
+                    silent_blocks += 1
+                    if silent_blocks >= 9 and idx >= 14:
+                        break
+
+        if not heard_voice:
+            return (False, "__TIMEOUT__")
+
+        full_pcm = b"".join(recorded_blocks)
+        if use_sr != target_sr and full_pcm:
+            src_arr = array.array("h")
+            usable = len(full_pcm) - (len(full_pcm) % 2)
+            src_arr.frombytes(full_pcm[:usable])
+            step = use_sr / float(target_sr)
+            out_arr = array.array("h")
+            pos = 0.0
+            n = len(src_arr)
+            while int(pos) < n:
+                out_arr.append(src_arr[int(pos)])
+                pos += step
+            full_pcm = out_arr.tobytes()
+
+        buf = io.BytesIO() if "io" in globals() else __import__("io").BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(target_sr)
+            wf.writeframes(full_pcm)
+        return (True, buf.getvalue())
+    except ImportError:
+        pass
+    except Exception as exc:
+        msg = str(exc)
+        if "No Default Input Device" in msg or "Error querying device" in msg:
+            return (False, "No Windows microphone found — check Mic privacy & plug-in.")
+
+    # Zero-dependency fallback via built-in Windows winmm.dll MCI waveaudio
+    if os.name == "nt":
+        wav_path = os.path.join(tempfile.gettempdir(), f"sd_mic_{os.getpid()}_{int(time.time() * 1000)}.wav")
+        alias = f"sdmic_{os.getpid()}"
+        winmm = ctypes.windll.winmm
+        try:
+            rc = winmm.mciSendStringW(f"open new type waveaudio alias {alias}", None, 0, 0)
+            if rc != 0:
+                return (False, "Microphone unavailable in Windows Sound Settings.")
+            winmm.mciSendStringW(
+                f"set {alias} time format ms bitspersample 16 channels 1 samplespersec 16000 bytespersec 32000 alignment 2",
+                None,
+                0,
+                0,
+            )
+            winmm.mciSendStringW(f"record {alias}", None, 0, 0)
+            time.sleep(min(4.2, max(2.0, max_sec)))
+            winmm.mciSendStringW(f"stop {alias}", None, 0, 0)
+            winmm.mciSendStringW(f'save {alias} "{wav_path}"', None, 0, 0)
+            winmm.mciSendStringW(f"close {alias}", None, 0, 0)
+            if os.path.exists(wav_path):
+                data = Path(wav_path).read_bytes()
+                if len(data) > 44 and _pcm16_rms(data[44:]) < 220.0:
+                    return (False, "__TIMEOUT__")
+                return (True, data)
+        except Exception as exc:
+            return (False, str(exc))
+        finally:
+            try:
+                winmm.mciSendStringW(f"close {alias}", None, 0, 0)
+            except Exception:
+                pass
+            try:
+                if os.path.exists(wav_path):
+                    os.remove(wav_path)
+            except OSError:
+                pass
+    return (False, "__TIMEOUT__")
+
+
+def listen_windows_voice_command(timeout_sec: int = 6, language: str = "en") -> tuple[bool, str]:
+    """Listen via Windows mic (supports Bengali/Hindi/10 languages via SpeechRecognition OR offline Windows Speech fallback)."""
     if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         return (False, "Offscreen mode")
+
+    # 1. Try VAD audio capture + Google Speech Recognition for true Bengali/Hindi/multilingual understanding
+    try:
+        import io
+        import speech_recognition as sr  # type: ignore
+
+        ok_cap, wav_or_err = _record_mic_wav_vad(max_sec=float(timeout_sec))
+        if not ok_cap:
+            return (False, str(wav_or_err))
+
+        rec = sr.Recognizer()
+        with sr.AudioFile(io.BytesIO(wav_or_err)) as source:
+            audio = rec.record(source)
+
+        primary_bcp = BCP47_LOCALE.get(language, "en-IN")
+        for try_lang in ([primary_bcp, "en-IN"] if primary_bcp != "en-IN" else [primary_bcp]):
+            try:
+                text = rec.recognize_google(audio, language=try_lang)
+                if text and text.strip():
+                    return (True, text.strip())
+            except sr.UnknownValueError:
+                continue
+            except sr.RequestError:
+                break
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+    # 2. Zero-dependency offline fallback via Windows System.Speech (requires high clarity so TV noise doesn't trigger)
     ps_script = (
         "Add-Type -AssemblyName System.Speech; "
         "$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
         "$rec.SetInputToDefaultAudioDevice(); "
-        "$rec.InitialSilenceTimeout = [TimeSpan]::FromSeconds(6); "
-        "$rec.EndSilenceTimeout = [TimeSpan]::FromSeconds(0.8); "
+        "$rec.InitialSilenceTimeout = [TimeSpan]::FromSeconds(4); "
+        "$rec.EndSilenceTimeout = [TimeSpan]::FromSeconds(0.7); "
         "$choices = New-Object System.Speech.Recognition.Choices @("
-        "'what can you do','who are you','capabilities','help','help me','guide me',"
-        "'smart scan','optimise','optimize','scan storage','scan my phone','sample phone',"
+        "'what can you do','who are you','capabilities','help me','guide me',"
+        "'smart scan','optimise my phone','scan storage','sample phone',"
         "'is my phone hacked','phone hacked','hack check','virus scan','scan risks',"
         "'upi protector','payment protection','recent deleted','backup vault',"
-        "'how many photos','check photos','photos','how many videos','videos','how many apps','apks',"
+        "'how many photos','check photos','how many videos','how many apps',"
         "'scan duplicates','open duplicates','duplicate photos','duplicate files',"
-        "'whatsapp','instagram','facebook','battery','data usage','how much storage','boost','risk','updates','check updates',"
-        "'speak bengali','speak in bengali','bengali','bangla','speak english','english','speak hindi','hindi',"
-        "'can you hear me','hello','hello jarvis','dashboard','open dashboard','weather','news'); "
+        "'whatsapp clutter','battery health','data usage','how much storage','system boost','check updates',"
+        "'speak bengali','speak in bengali','speak english','speak hindi',"
+        "'can you hear me','hello jarvis','weather today','latest news'); "
         "$gb = New-Object System.Speech.Recognition.GrammarBuilder($choices); "
         "$rec.LoadGrammar((New-Object System.Speech.Recognition.Grammar($gb))); "
-        "try { $rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)) } catch {}; "
         f"$res = $rec.Recognize([TimeSpan]::FromSeconds({int(timeout_sec)})); "
-        "if ($res -and $res.Text -and $res.Confidence -ge 0.26) { Write-Output ('HEARD:' + $res.Text) } else { Write-Output 'TIMEOUT' }"
+        "if ($res -and $res.Text -and $res.Confidence -ge 0.48) { Write-Output ('HEARD:' + $res.Text) } else { Write-Output 'TIMEOUT' }"
     )
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -252,18 +518,29 @@ def time_of_day_greeting_pair(memory: AIBrainMemory, hour: int | None = None) ->
     name = f" {clean_name}" if clean_name else ""
     slot = "morning" if 5 <= h < 12 else "afternoon" if 12 <= h < 17 else "evening" if 17 <= h < 21 else "night"
     en_gr = {"morning": "Good morning", "afternoon": "Good afternoon", "evening": "Good evening", "night": "Good night"}[slot]
-    hist = f" You have already freed {format_bytes(memory.total_freed_lifetime)}." if memory.total_freed_lifetime > 0 else ""
-    en_msg = f"{en_gr}{name}! Welcome to S.D. Phone Cleaner.{hist} Ask me to Smart Scan, check duplicates, or inspect risks."
+    en_msg = f"{en_gr}{name}! S.D. Phone Cleaner is ready — ask me anything inside this app."
 
     if lang == "bn":
         gr = {"morning": "শুভ সকাল", "afternoon": "শুভ দুপুর", "evening": "শুভ সন্ধ্যা", "night": "শুভ রাত্রি"}[slot]
-        return (f"{gr}{name}! আমি এস ডি এআই ভয়েস অ্যাসিস্ট্যান্ট। আপনার স্টোরেজ, ফটো ও সিকিউরিটি পরীক্ষা করতে প্রস্তুত।", en_msg)
+        return (f"{gr}{name}! বলুন, ফটো, স্ক্যান বা সিকিউরিটি কী দেখে দেব?", en_msg)
     if lang == "hi":
         gr = {"morning": "सुप्रभात", "afternoon": "शुभ दोपहर", "evening": "शुभ संध्या", "night": "शुभ रात्रि"}[slot]
-        return (f"{gr}{name}! मैं एस डी एआई वॉइस असिस्टेंट हूँ। स्कैन शुरू करने के लिए तैयार हूँ।", en_msg)
+        return (f"{gr}{name}! बताइए क्या स्कैन या चेक करना है?", en_msg)
+    if lang == "ta":
+        return (f"வணக்கம்{name}! S.D. Phone Cleaner தயாராக உள்ளது.", en_msg)
+    if lang == "te":
+        return (f"నమస్కారం{name}! S.D. Phone Cleaner సిద్ధంగా ఉంది.", en_msg)
+    if lang == "mr":
+        return (f"नमस्कार{name}! S.D. Phone Cleaner तयार आहे.", en_msg)
     if lang == "es":
         gr = {"morning": "Buenos días", "afternoon": "Buenas tardes", "evening": "Buenas tardes", "night": "Buenas noches"}[slot]
-        return (f"{gr}{name}! Soy S.D. AI Asistente, listo para optimizar tu dispositivo.", en_msg)
+        return (f"{gr}{name}! S.D. Phone Cleaner listo para ayudar.", en_msg)
+    if lang == "ar":
+        return (f"مرحباً{name}! مساعد S.D. Phone Cleaner جاهز.", en_msg)
+    if lang == "fr":
+        return (f"Bonjour{name}! S.D. Phone Cleaner est prêt.", en_msg)
+    if lang == "de":
+        return (f"Hallo{name}! S.D. Phone Cleaner ist bereit.", en_msg)
     return (en_msg, en_msg)
 
 
@@ -282,20 +559,25 @@ def analyze_in_app_screen_pair(
     clean_name = clean_spoken_name(memory.user_name, memory.user_email)
     greeting = f"{clean_name}, " if clean_name else ""
     hist = (
-        f"You already freed {format_bytes(memory.total_freed_lifetime)} across {memory.cleanup_sessions} past cleanup(s). "
+        f"You already freed {format_bytes(memory.total_freed_lifetime)} across {memory.cleanup_sessions} cleanup(s). "
         if memory.cleanup_sessions > 0
         else ""
     )
 
     if scan is None:
-        en_none = f"{greeting}I only inspect screens inside S.D. Phone Cleaner. {hist}Click Scan Storage or Sample Phone to analyze duplicates and social clutter."
-        if lang == "bn":
-            return (f"{greeting}আমি শুধু এই অ্যাপের স্ক্রিন দেখছি। শুরু করতে উপরের Scan Storage বা Sample Phone বোতামে ক্লিক করুন।", en_none)
-        if lang == "hi":
-            return (f"{greeting}मैं केवल इस ऐप की स्क्रीन देख रहा हूँ। शुरू करने के लिए ऊपर Scan Storage पर क्लिक करें।", en_none)
-        if lang == "es":
-            return (f"{greeting}Solo veo esta pantalla. Haz clic en Scan Storage para analizar tu dispositivo.", en_none)
-        return (en_none, en_none)
+        en_none = f"{greeting}Click Scan Storage or Sample Phone to inspect files, duplicates, and safety risks."
+        msgs = {
+            "bn": f"{greeting}শুরু করতে ওপরের Scan Storage বা Sample Phone বোতামে ক্লিক করুন।",
+            "hi": f"{greeting}शुरू करने के लिए ऊपर Scan Storage या Sample Phone दबाएँ।",
+            "ta": f"{greeting}தொடங்க Scan Storage அல்லது Sample Phone கிளிக் செய்யவும்.",
+            "te": f"{greeting}ప్రారంభించడానికి Scan Storage లేదా Sample Phone క్లిక్ చేయండి.",
+            "mr": f"{greeting}सुरू करण्यासाठी Scan Storage किंवा Sample Phone दाबा.",
+            "es": f"{greeting}Haz clic en Scan Storage para comenzar.",
+            "ar": f"{greeting}اضغط على Scan Storage للبدء.",
+            "fr": f"{greeting}Cliquez sur Scan Storage pour analyser.",
+            "de": f"{greeting}Klicken Sie auf Scan Storage zum Starten.",
+        }
+        return (msgs.get(lang, en_none), en_none)
 
     reclaim = format_bytes(scan.total_reclaimable_bytes)
     dup_photos_cnt = len(scan.duplicate_photos)
@@ -303,46 +585,38 @@ def analyze_in_app_screen_pair(
     wa_cnt = sum(1 for f in scan.files if f.social_source == "WhatsApp")
 
     if page_index == 2:
-        en_p2 = f"{greeting}I see {dup_photos_cnt} duplicate photo groups here. Tap Select All Extra Copies to keep originals safe and reclaim up to {reclaim}."
+        en_p2 = f"{greeting}{dup_photos_cnt} duplicate photo group(s) found — safely reclaim up to {reclaim}."
         if lang == "bn":
-            return (f"{greeting}স্ক্রিনে {dup_photos_cnt}টি ডুপ্লিকেট ফটোর গ্রুপ রয়েছে। Select All Extra Copies চাপলে আসল ছবি নিরাপদ থাকবে এবং {reclaim} খালি করা যাবে।", en_p2)
+            return (f"{greeting}{dup_photos_cnt}টি ডুপ্লিকেট ছবির গ্রুপ পাওয়া গেছে—নিরাপদে {reclaim} খালি করতে পারবেন।", en_p2)
         if lang == "hi":
-            return (f"{greeting}स्क्रीन पर {dup_photos_cnt} डुप्लीकेट फोटो समूह दिख रहे हैं। Select All Extra Copies दबाकर {reclaim} सुरक्षित रूप से खाली करें।", en_p2)
+            return (f"{greeting}{dup_photos_cnt} डुप्लीकेट फोटो समूह मिले—आप {reclaim} खाली कर सकते हैं।", en_p2)
         return (en_p2, en_p2)
 
     if page_index == 1:
-        en_p1 = f"{greeting}Showing {len(scan.files)} scanned files ({wa_cnt} from WhatsApp). Click any photo, video, audio track, or text document to preview before deleting."
+        en_p1 = f"{greeting}Showing {len(scan.files)} files ({wa_cnt} from WhatsApp). Tap any photo, video, or doc to preview."
         if lang == "bn":
-            return (f"{greeting}এখানে {len(scan.files)}টি ফাইল রয়েছে (WhatsApp থেকে {wa_cnt}টি)। যেকোনো ভিডিও, অডিও বা ছবি সিলেক্ট করলে পাশেই দেখা যাবে।", en_p1)
+            return (f"{greeting}মোট {len(scan.files)}টি ফাইল দেখা যাচ্ছে (WhatsApp {wa_cnt}টি)।", en_p1)
         if lang == "hi":
-            return (f"{greeting}यहाँ {len(scan.files)} फ़ाइलें हैं (WhatsApp की {wa_cnt})। किसी भी फ़ाइल को प्रीव्यू में देखें।", en_p1)
+            return (f"{greeting}कुल {len(scan.files)} फ़ाइलें दिख रही हैं (WhatsApp {wa_cnt})।", en_p1)
         return (en_p1, en_p1)
 
     if page_index == 4:
-        en_p4 = f"{greeting}On Boost, Risk and Updates, run Scan Risky APKs, check for updates, or scan the Direct APK QR code on your phone camera."
+        en_p4 = f"{greeting}Boost, Risk & Updates ready — scan APKs/EXEs or check updates here."
         if lang == "bn":
-            return (f"{greeting}এটি আপনার JARVIS Cyber HUD ও QR জোন। এখানে ঝুঁকিপূর্ণ APK/EXE স্ক্যান করতে পারবেন এবং QR কোড স্ক্যান করে ফোনে APK নামাতে পারবেন।", en_p4)
+            return (f"{greeting}এখানে ঝুঁকিপূর্ণ APK/EXE স্ক্যান ও অটো-আপডেট চেক করতে পারবেন।", en_p4)
         if lang == "hi":
-            return (f"{greeting}यह आपका JARVIS Cyber HUD पैनल है। यहाँ जोखिम भरे APK स्कैन करें या फ़ोन में इंस्टॉल करने के लिए QR कोड स्कैन करें।", en_p4)
+            return (f"{greeting}यहाँ जोखिम भरे APK/EXE स्कैन और अपडेट चेक कर सकते हैं।", en_p4)
         return (en_p4, en_p4)
 
-    en_def = (
-        f"{greeting}{hist}Scanned {len(scan.files)} files totaling {format_bytes(scan.total_bytes_scanned)}. "
-        f"You can safely reclaim {reclaim} across {dup_photos_cnt + dup_files_cnt} duplicate groups."
-    )
+    en_def = f"{greeting}{hist}Scanned {len(scan.files)} files ({format_bytes(scan.total_bytes_scanned)}). {reclaim} duplicates ready for review."
     if lang == "bn":
-        return (f"{greeting}মোট {len(scan.files)}টি ফাইল পাওয়া গেছে। {reclaim} ডুপ্লিকেট ফাইল রয়েছে—ডিলিট করার আগে অ্যাপ সবসময় আপনার অনুমতি নেবে।", en_def)
+        return (f"{greeting}মোট {len(scan.files)}টি ফাইল স্ক্যান হয়েছে ({format_bytes(scan.total_bytes_scanned)})। ডিলিটের আগে অ্যাপ অনুমতি নেবে।", en_def)
     if lang == "hi":
-        return (f"{greeting}कुल {len(scan.files)} फ़ाइलें स्कैन हुईं। {reclaim} डुप्लीकेट स्पेस खाली करने के लिए Review Duplicate Photos खोलें।", en_def)
+        return (f"{greeting}कुल {len(scan.files)} फ़ाइलें स्कैन हुईं ({format_bytes(scan.total_bytes_scanned)})।", en_def)
     return (en_def, en_def)
 
 
-def analyze_in_app_screen(
-    page_index: int,
-    scan: ScanResult | None,
-    memory: AIBrainMemory,
-) -> str:
-    """In-app screen-aware AI guidance (never reads anything outside S.D.PHONE CLEANER)."""
+def analyze_in_app_screen(page_index: int, scan: ScanResult | None, memory: AIBrainMemory) -> str:
     return analyze_in_app_screen_pair(page_index, scan, memory)[0]
 
 
@@ -352,164 +626,146 @@ def build_vip_voice_reply(
     scan: ScanResult | None = None,
     memory: AIBrainMemory | None = None,
 ) -> tuple[str, str, int | None, str | None]:
-    """Conversational Gemini-style VIP assistant restricted strictly to in-app telemetry.
-
-    Returns (display_text, speech_fallback_en, optional_page_index, optional_new_language).
-    """
+    """Conversational Gemini-style VIP assistant restricted strictly to in-app telemetry & tools."""
     q = query.lower().strip()
     lang = language
+    clean_name = clean_spoken_name(memory.user_name, memory.user_email) if memory else ""
+    who = f"{clean_name}, " if clean_name else ""
 
-    # 1. Live language switch commands
+    # 1. Live language switch commands (all 10 languages)
     if any(k in q for k in ("bengali", "bangla", "বাংলা")):
-        return (
-            "হ্যাঁ, অবশ্যই! আমি আপনার কথা শুনতে পাচ্ছি—এখন থেকে গুছিয়ে বাংলায় কথা বলব। বলুন, ফটো, ভিডিও বা ডুপ্লিকেট কী দেখে দেব?",
-            "Yes, of course! I hear you clearly and switched to Bengali.",
-            None,
-            "bn",
-        )
+        return ("হ্যাঁ, এখন থেকে আমি বাংলায় কথা বলব। বলুন, স্মার্ট স্ক্যান, ফটো নাকি হ্যাক চেক করব?", "Switching to Bengali.", None, "bn")
     if any(k in q for k in ("english", "ইংরেজি")):
-        return (
-            "Sure! Switching to English now — ask me about your photos, videos, duplicates, WhatsApp clutter, or storage.",
-            "Sure! Switching to English now — ask me about your photos, videos, duplicates, or storage.",
-            None,
-            "en",
-        )
+        return ("Sure! Switching to English now — ask me about photos, duplicates, hack check, or tools.", "Switching to English.", None, "en")
     if any(k in q for k in ("hindi", "হিন্দি", "हिंदी")):
-        return (
-            "हाँ बिल्कुल! अब से मैं हिंदी में बात करूँगा। बताइए, फ़ोटो, वीडियो या डुप्लीकेट क्या चेक करना है?",
-            "Yes of course, switched to Hindi! Tell me what you want to check.",
-            None,
-            "hi",
-        )
+        return ("हाँ बिल्कुल! अब से मैं हिंदी में बात करूँगा। बताइए क्या चेक करना है?", "Switching to Hindi.", None, "hi")
+    if any(k in q for k in ("tamil", "তামিল", "தமிழ்")):
+        return ("சரி, இப்போது தமிழ் மொழியில் பேசுகிறேன்.", "Switching to Tamil.", None, "ta")
+    if any(k in q for k in ("telugu", "তেলুগু", "తెలుగు")):
+        return ("సరే, ఇప్పుడు తెలుగులో మాట్లాడుతున్నాను.", "Switching to Telugu.", None, "te")
+    if any(k in q for k in ("marathi", "মারাঠি", "मराठी")):
+        return ("होय, आता मी मराठीत बोलत आहे.", "Switching to Marathi.", None, "mr")
+    if any(k in q for k in ("spanish", "español", "স্প্যানিশ")):
+        return ("¡Claro! Ahora hablo en español.", "Switching to Spanish.", None, "es")
+    if any(k in q for k in ("arabic", "আরবি", "العربية")):
+        return ("حسناً، سأتحدث بالعربية الآن.", "Switching to Arabic.", None, "ar")
+    if any(k in q for k in ("french", "français", "ফ্রেঞ্চ")):
+        return ("D'accord, je parle français maintenant.", "Switching to French.", None, "fr")
+    if any(k in q for k in ("german", "deutsch", "জার্মান")):
+        return ("Verstanden, ich spreche jetzt Deutsch.", "Switching to German.", None, "de")
 
-    # 1b. Capabilities / Who are you
+    # 1b. Capabilities / What can you do
     if any(k in q for k in (
-        "what can you do", "who are you", "capabilities", "help", "feature",
+        "what can you do", "who are you", "capabilities", "feature", "help",
         "কী করতে পারো", "কি করতে পারো", "কী পারো", "কি পারো", "কি কি", "কী কী", "তুমি কে", "সাহায্য",
-        "ki korte paro", "ki paro", "ki koro",
+        "ki korte paro", "ki paro", "ki koro", "kya kar sakte", "क्या कर सकते",
     )):
-        bn_cap = "আমি S.D.PHONE CLEANER অ্যাপের ভেতরের সব কাজ করতে পারি—স্মার্ট স্ক্যান, ডুপ্লিকেট ফটো ও ফাইল খোঁজা, ফোন হ্যাক/রিস্ক স্ক্যান, UPI প্রোটেক্টর ও ব্যাকআপ ভল্ট খোলা। তবে অ্যাপের বাইরের কাজের অ্যাক্সেস আমার নেই।"
-        en_cap = "I can handle everything inside S.D.PHONE CLEANER — Smart Scan, Duplicate Photos & Files, Hack/Risk Check, UPI Protector, and Backup Vault. Outside this app, I don't have access."
-        return (bn_cap if lang == "bn" else en_cap, en_cap, None, None)
+        en_cap = f"{who}I can run Smart Scan, check if your device is hacked, inspect risky APKs/EXEs, find duplicate photos & files, check Battery mAh, Data Usage, UPI Protector, and open Backup Vault. Outside this app, I don't have access."
+        bn_cap = f"{who}আমি এই অ্যাপের ভেতরের সব কাজ করতে পারি—স্মার্ট স্ক্যান, ডিভাইস হ্যাক বা ভাইরাস চেক, ডুপ্লিকেট ফটো ও ফাইল খোঁজা, ব্যাটারি ও ডেটা ইউজেস দেখা, এবং UPI প্রোটেক্টর ও ব্যাকআপ ভল্ট খোলা। তবে অ্যাপের বাইরের কাজের পারমিশন আমার নেই।"
+        hi_cap = f"{who}मैं इस ऐप के अंदर स्मार्ट स्कैन, डिवाइस हैक चेक, डुप्लीकेट फ़ोटो/फ़ाइलें, बैटरी, डेटा यूज़ेज, UPI प्रोटेक्टर और बैकअप वॉल्ट में मदद कर सकता हूँ—ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है।"
+        return (bn_cap if lang == "bn" else hi_cap if lang == "hi" else en_cap, en_cap, None, None)
 
-    # 2. Honest out-of-scope refusal (anything outside S.D.PHONE CLEANER)
-    if any(k in q for k in ("weather", "news", "cricket", "movie", "song", "youtube", "google", "আবহাওয়া", "খবর")):
-        bn_r = "দুঃখিত, আমি কেবল S.D.PHONE CLEANER অ্যাপের ভেতরের স্ক্রিন ও স্টোরেজ দেখতে পারি—অ্যাপের বাইরের কাজের অ্যাক্সেস আমার নেই। তবে ফটো, ভিডিও বা ডুপ্লিকেট নিয়ে যেকোনো প্রশ্ন করতে পারেন!"
-        en_r = "Sorry, I can only inspect files and screens inside S.D.PHONE CLEANER — I don't have access outside this app. Ask me about photos, duplicates, or storage!"
-        return (bn_r if lang == "bn" else en_r, en_r, None, None)
+    # 2. Honest out-of-scope refusal
+    if any(k in q for k in ("weather", "news", "cricket", "movie", "song", "youtube", "google", "joke", "আবহাওয়া", "খবর", "ক্রিকেট", "মৌসম", "मौसम")):
+        en_r = "Sorry, I can only inspect files and tools inside S.D.PHONE CLEANER — I don't have permission or access outside this app."
+        bn_r = "দুঃখিত, ওটার তথ্য আমি বলতে পারব না—অ্যাপের বাইরে আমার অ্যাক্সেস বা পারমিশন নেই। তবে ফটো, স্টোরেজ বা ফোন হ্যাক চেক নিয়ে জিজ্ঞেস করতে পারেন।"
+        hi_r = "माफ़ कीजिए, ऐप के बाहर की जानकारी देखने का एक्सेस या अनुमति मेरे पास नहीं है।"
+        return (bn_r if lang == "bn" else hi_r if lang == "hi" else en_r, en_r, None, None)
 
     # 3. Greeting / Mic check
-    if any(k in q for k in ("hear", "hello", "hi", "hey", "শুনতে", "হ্যালো", "কেমন")):
-        bn_g = "হ্যাঁ, একদম স্পষ্ট শুনতে পাচ্ছি! বলুন, আমি কি এখন আপনার স্টোরেজ, ফটো বা ডুপ্লিকেট ফাইল দেখে দেব?"
-        en_g = "Yes, I hear you clearly! Would you like me to check your photos, duplicates, or storage?"
-        return (bn_g if lang == "bn" else en_g, en_g, None, None)
+    if any(k in q for k in ("hear", "hello", "hi ", "hey", "কেমন আছ", "শুনতে", "হ্যালো", "কেমন")):
+        en_g = f"Yes {who}I hear you clearly! Tell me what you want to check — Smart Scan, Hack Check, Photos, or Duplicates."
+        bn_g = f"হ্যাঁ {who}স্পষ্ট শুনতে পাচ্ছি! বলুন, স্মার্ট স্ক্যান, হ্যাক চেক, ফটো নাকি ডুপ্লিকেট দেখে দেব?"
+        hi_g = f"हाँ {who}मैं साफ़ सुन रहा हूँ! बताइए स्मार्ट स्कैन, हैक चेक या फ़ोटो क्या चेक करूँ?"
+        return (bn_g if lang == "bn" else hi_g if lang == "hi" else en_g, en_g, None, None)
 
-    # 4. Exact telemetry Q&A when scan results exist
-    if any(k in q for k in ("photo", "pic", "image", "ফটো", "ছবি")):
+    # 4. Exact Hack / Risk verdict (live inspection of scanned APK/EXE installers!)
+    if any(k in q for k in ("hack", "spy", "virus", "risk", "malware", "safe", "হ্যাক", "ভাইরাস", "সুরক্ষিত", "নিরাপদ", "हैक्ड")):
+        if scan is not None:
+            risky_exts = {".apk", ".xapk", ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".scr"}
+            flagged = [f for f in scan.files if f.extension.lower() in risky_exts]
+            if flagged:
+                names = ", ".join(f.name for f in flagged[:3])
+                bn_hk = f"আমি স্ক্যান করে দেখেছি—{len(flagged)}টি ঝুঁকিপূর্ণ ইনস্টলার/স্ক্রিপ্ট পাওয়া গেছে ({names})। কোনো সন্দেহজনক অ্যাপ বা আননোন ফাইল থাকলে যাচাই করে নিন।"
+                hi_hk = f"मैंने स्कैन जांच लिया है—{len(flagged)} संदिग्ध APK/EXE फ़ाइलें मिलीं ({names})।"
+                en_hk = f"I checked your scan — found {len(flagged)} installer/script file(s) ({names}). Opening Virus & Risk Scanner so you can review them."
+                return (bn_hk if lang == "bn" else hi_hk if lang == "hi" else en_hk, en_hk, 4, None)
+            bn_ok = "আমি সম্পূর্ণ স্ক্যান যাচাই করেছি—কোনো সন্দেহজনক APK, EXE বা হ্যাকিং স্ক্রিপ্ট পাওয়া যায়নি। আপনার ফাইল নিরাপদ রয়েছে।"
+            hi_ok = "मैंने जांच कर ली है—कोई संदिग्ध APK या हैक जोखिम नहीं मिला। डिवाइस सुरक्षित है।"
+            en_ok = "I inspected your scanned storage — zero suspicious APKs or hack scripts found. Your device looks safe."
+            return (bn_ok if lang == "bn" else hi_ok if lang == "hi" else en_ok, en_ok, 4, None)
+        bn_hk2 = "ডিভাইস হ্যাক বা ঝুঁকি পরীক্ষা করতে রিস্ক স্ক্যানার খুলছি—প্রথমে একটি দ্রুত স্ক্যান চালিয়ে যাচাই করে নিন।"
+        en_hk2 = "Opening Risk Scanner — running a quick scan so I can verify if any risky installers or hack scripts exist."
+        return (bn_hk2 if lang == "bn" else en_hk2, en_hk2, 4, None)
+
+    # 5. Telemetry & Feature Commands
+    if any(k in q for k in ("photo", "pic", "image", "ফটো", "ছবি", "ফোটো")):
         if "dup" in q or "similar" in q or "ডুপ্লিকেট" in q:
             if scan is None:
-                bn_m = "এখনো স্ক্যান করা হয়নি—আমি স্ক্যান শুরু করে ডুপ্লিকেট ছবিগুলো দেখে দিচ্ছি।"
-                en_m = "No scan yet — starting a quick scan to check duplicate photos now."
-                return (bn_m if lang == "bn" else en_m, en_m, 2, None)
+                return ("এখনো স্ক্যান হয়নি—ডুপ্লিকেট ফটো দেখতে স্ক্যান শুরু করছি।" if lang == "bn" else "Starting a scan to find duplicate photos now.", "Starting scan for duplicate photos.", 2, None)
             cnt = len(scan.duplicate_photos)
             rec = format_bytes(scan.total_reclaimable_bytes)
-            bn_m = f"আমি দেখে বলছি—{cnt}টি ডুপ্লিকেট ছবির গ্রুপ পাওয়া গেছে ({rec})। আসল ছবি সুরক্ষিত রেখে বাড়তি কপি ডিলিট করতে পারবেন।"
-            en_m = f"Checking right now — found {cnt} duplicate photo groups reclaiming {rec} safely."
-            return (bn_m if lang == "bn" else en_m, en_m, 2, None)
+            return (f"{cnt}টি ডুপ্লিকেট ফটোর গ্রুপ রয়েছে ({rec})। ডুপ্লিকেট ফটো সেকশন খুলে দিচ্ছি।" if lang == "bn" else f"Found {cnt} duplicate photo groups reclaiming {rec}. Opening Duplicate Photos.", f"Found {cnt} duplicate photo groups.", 2, None)
         if scan is None:
-            bn_p = "আমি এখনই দেখে বলছি—প্রথমে উপরের Scan Storage বোতামে ক্লিক করুন, আমি মোট ছবির সংখ্যা ও সাইজ বলে দেব।"
-            en_p = "Let me check — tap Scan Storage first and I will count all your photos and sizes."
-            return (bn_p if lang == "bn" else en_p, en_p, 1, None)
+            return ("ফটো দেখতে স্ক্যান শুরু করছি বা ফটো ট্যাব খুলে দিচ্ছি।" if lang == "bn" else "Opening Photos view — run Scan Storage to count every photo.", "Opening Photos view.", 1, None)
         st = scan.category_stats[FileCategory.PHOTOS]
-        bn_p = f"হ্যাঁ, চেক করে বলছি—আপনার ফোনে মোট {st.count}টি ফটো রয়েছে ({format_bytes(st.total_bytes)})। সোশ্যাল মিডিয়া ও ছবি সেকশন খুলে দিচ্ছি।"
-        en_p = f"Checking right now — you have {st.count} photos using {format_bytes(st.total_bytes)}. Opening Photos view."
-        return (bn_p if lang == "bn" else en_p, en_p, 1, None)
+        return (f"আপনার {st.count}টি ফটো রয়েছে ({format_bytes(st.total_bytes)})। ফটো তালিকা খুলে দিচ্ছি।" if lang == "bn" else f"You have {st.count} photos ({format_bytes(st.total_bytes)}). Opening Photos.", f"You have {st.count} photos.", 1, None)
 
     if any(k in q for k in ("dup", "similar", "copy", "ডুপ্লিকেট")):
         if scan is None:
-            bn_d = "ডুপ্লিকেট দেখতে Scan Storage বা Sample Phone চালান, আমি এক্ষুনি খুঁজে বের করব।"
-            en_d = "Run Scan Storage or Sample Phone and I will detect exact and similar duplicates."
-            return (bn_d if lang == "bn" else en_d, en_d, 2, None)
+            return ("ডুপ্লিকেট খুঁজতে Scan Storage চালান, আমি এক্ষুনি দেখিয়ে দেব।" if lang == "bn" else "Run Scan Storage and I will find duplicate files and photos.", "Run Scan Storage to find duplicates.", 2, None)
         tot_g = len(scan.duplicate_photos) + len(scan.duplicate_files)
         rec = format_bytes(scan.total_reclaimable_bytes)
-        bn_d = f"আমি দেখে বলছি—মোট {tot_g}টি ডুপ্লিকেট গ্রুপে {rec} জায়গা পুনরুদ্ধার করা সম্ভব। ডুপ্লিকেট ট্যাব খুলে দিচ্ছি।"
-        en_d = f"Checking now — found {tot_g} duplicate groups reclaiming up to {rec}. Opening Duplicates."
-        return (bn_d if lang == "bn" else en_d, en_d, 2, None)
+        return (f"মোট {tot_g}টি ডুপ্লিকেট গ্রুপ পাওয়া গেছে ({rec})।" if lang == "bn" else f"Found {tot_g} duplicate groups reclaiming {rec}.", f"Found {tot_g} duplicate groups.", 2, None)
 
     if any(k in q for k in ("video", "ভিডিও")):
         if scan is not None:
             st = scan.category_stats[FileCategory.VIDEOS]
-            bn_v = f"হ্যাঁ, দেখে বলছি—মোট {st.count}টি ভিডিও রয়েছে ({format_bytes(st.total_bytes)})। প্রিভিউতে প্লে করে দেখতে পারেন।"
-            en_v = f"Checking right now — found {st.count} videos totaling {format_bytes(st.total_bytes)}. Opening Social & Storage Data."
-            return (bn_v if lang == "bn" else en_v, en_v, 1, None)
+            return (f"মোট {st.count}টি ভিডিও রয়েছে ({format_bytes(st.total_bytes)})। ভিডিও তালিকা খুলে দিচ্ছি।" if lang == "bn" else f"Found {st.count} videos ({format_bytes(st.total_bytes)}). Opening Videos.", f"Found {st.count} videos.", 1, None)
+        return ("ভিডিও তালিকা খুলে দিচ্ছি।" if lang == "bn" else "Opening Videos list.", "Opening Videos list.", 1, None)
 
-    if any(k in q for k in ("whatsapp", "insta", "facebook", "social", "audio", "pdf", "doc", "ফাইল")):
+    if any(k in q for k in ("whatsapp", "insta", "facebook", "social", "audio", "pdf", "doc", "ফাইল", "অডিও")):
         if scan is not None:
             wa_cnt = sum(1 for f in scan.files if f.social_source == "WhatsApp")
-            bn_s = f"আমি চেক করে বলছি—মোট {len(scan.files)}টি ফাইলের মধ্যে WhatsApp-এ {wa_cnt}টি মিডিয়া রয়েছে। তালিকা খুলে দিচ্ছি।"
-            en_s = f"Checking now — out of {len(scan.files)} files, {wa_cnt} are from WhatsApp. Opening Social and Storage Data."
-            return (bn_s if lang == "bn" else en_s, en_s, 1, None)
-        en_s = "Opening Social and Storage Data to inspect WhatsApp, Instagram, audio, and PDFs."
-        return ("সোশ্যাল মিডিয়া ও ফাইল তালিকা খুলে দিচ্ছি।" if lang == "bn" else en_s, en_s, 1, None)
+            return (f"মোট {len(scan.files)}টি ফাইলের মধ্যে WhatsApp-এ {wa_cnt}টি মিডিয়া রয়েছে। তালিকা খুলে দিচ্ছি।" if lang == "bn" else f"Found {len(scan.files)} files ({wa_cnt} from WhatsApp). Opening Social & Files.", f"Found {len(scan.files)} files.", 1, None)
+        return ("সোশ্যাল মিডিয়া ও ফাইল তালিকা খুলে দিচ্ছি।" if lang == "bn" else "Opening Social & Storage Data.", "Opening Social & Storage Data.", 1, None)
 
     if any(k in q for k in ("optimis", "optimiz", "smart", "scan", "storage", "space", "total", "স্ক্যান", "স্টোরেজ", "অপ্টিমাইজ", "অপটিমাইজ")):
         if "optimis" in q or "optimiz" in q or "smart" in q or "অপ্টিমাইজ" in q or "অপটিমাইজ" in q or "স্ক্যান" in q:
-            return (
-                "এখনই স্মার্ট স্ক্যান ও অপ্টিমাইজ শুরু করছি।" if lang == "bn" else "Starting Smart Scan and system optimisation right now.",
-                "Starting Smart Scan and system optimisation right now.",
-                0,
-                None,
-            )
+            return ("এখনই স্মার্ট স্ক্যান ও অপ্টিমাইজ শুরু করছি।" if lang == "bn" else "Starting Smart Scan right now.", "Starting Smart Scan right now.", 0, None)
         if scan is not None:
-            bn_st = f"দেখে বলছি—স্ক্যান করা {len(scan.files)}টি ফাইলের মোট সাইজ {format_bytes(scan.total_bytes_scanned)}।"
-            en_st = f"Scanned {len(scan.files)} files totaling {format_bytes(scan.total_bytes_scanned)}."
-            return (bn_st if lang == "bn" else en_st, en_st, 0, None)
-        return (
-            "আমি এখনই স্টোরেজ স্ক্যান শুরু করছি।" if lang == "bn" else "Starting a storage scan for you right now.",
-            "Starting a storage scan for you right now.",
-            0,
-            None,
-        )
+            return (f"স্ক্যান করা {len(scan.files)}টি ফাইলের মোট সাইজ {format_bytes(scan.total_bytes_scanned)}।" if lang == "bn" else f"Scanned {len(scan.files)} files ({format_bytes(scan.total_bytes_scanned)}).", f"Scanned {len(scan.files)} files.", 0, None)
+        return ("স্টোরেজ স্ক্যান শুরু করছি।" if lang == "bn" else "Starting a storage scan right now.", "Starting storage scan.", 0, None)
 
     if any(k in q for k in ("upi", "pay", "gpay", "phonepe", "পেমেন্ট", "ইউপিআই")):
-        return (
-            "UPI প্রোটেক্টর খুলে দিচ্ছি।" if lang == "bn" else "Opening UPI Protector security check.",
-            "Opening UPI Protector security check.",
-            0,
-            None,
-        )
+        return ("UPI প্রোটেক্টর খুলে দিচ্ছি।" if lang == "bn" else "Opening UPI Protector security check.", "Opening UPI Protector.", 0, None)
 
     if any(k in q for k in ("backup", "restore", "recent", "ব্যাকআপ", "রিসেন্ট", "রিস্টোর")):
-        return (
-            "রিসেন্ট ডিলিটেড ও ব্যাকআপ ভল্ট খুলে দিচ্ছি।" if lang == "bn" else "Opening Recent Deleted & Backup Vault.",
-            "Opening Recent Deleted & Backup Vault.",
-            0,
-            None,
-        )
+        return ("রিসেন্ট ডিলিটেড ও ব্যাকআপ ভল্ট খুলে দিচ্ছি।" if lang == "bn" else "Opening Recent Deleted & Backup Vault.", "Opening Backup Vault.", 0, None)
 
-    if any(k in q for k in ("hack", "spy", "virus", "risk", "malware", "হ্যাক")):
-        if scan is not None:
-            apk_cnt = sum(1 for f in scan.files if f.category == FileCategory.APKS)
-            bn_hk = f"আমি স্ক্যান করে দেখেছি—{apk_cnt}টি APK ইনস্টলার পাওয়া গেছে। রিস্ক স্ক্যানার ট্যাবে গিয়ে ঝুঁকিপূর্ণ ফাইলগুলো যাচাই করতে পারেন।"
-            en_hk = f"Checking security now — found {apk_cnt} APK file(s) in scanned storage. Opening Boost & Risk Scanner to inspect any suspicious installers."
-            return (bn_hk if lang == "bn" else en_hk, en_hk, 4, None)
-        bn_hk2 = "সিকিউরিটি ও হ্যাক রিস্ক চেক করতে সিকিউরিটি স্ক্যানার খুলছি।"
-        en_hk2 = "Opening Virus and Risk Scanner to check APKs and scripts."
-        return (bn_hk2 if lang == "bn" else en_hk2, en_hk2, 4, None)
+    if any(k in q for k in ("battery", "mah", "ব্যাটারি")):
+        return ("ব্যাটারি হেলথ ও mAh তথ্য খুলে দিচ্ছি।" if lang == "bn" else "Opening Battery mAh & health details.", "Opening Battery Health.", 0, None)
 
-    if any(k in q for k in ("apk", "update", "battery", "jarvis", "hud", "qr", "আপডেট", "সিকিউরিটি", "ব্যাটারি")):
-        bn_h = "জার্ভিস সাইবার HUD, রিস্ক স্ক্যানার ও অটো-আপডেট সেকশন খুলে দিচ্ছি।"
-        en_h = "Opening Boost, Risk and Updates with JARVIS Cyber HUD and direct phone QR code."
-        return (bn_h if lang == "bn" else en_h, en_h, 4, None)
+    if any(k in q for k in ("data usage", "network", "ডেটা")):
+        return ("ডেটা ইউজেস ও নেটওয়ার্ক মনিটর খুলে দিচ্ছি।" if lang == "bn" else "Opening Data Usage monitor.", "Opening Data Usage.", 0, None)
 
-    if any(k in q for k in ("delete", "remove", "clean", "permission", "ডিলিট")):
-        bn_del = "নিরাপত্তার জন্য আমি অটো-ডিলিট করি না। প্রথমে ফাইল সিলেক্ট করে Delete চাপুন এবং পারমিশন বক্সে টিক দিন।"
-        en_del = "For your safety, I never auto-delete. Select files, click Delete Selected, tick confirmation, and approve."
-        return (bn_del if lang == "bn" else en_del, en_del, None, None)
+    if any(k in q for k in ("theft", "alarm", "থেফট", "অ্যালার্ম")):
+        return ("থেফট অ্যালার্ম ও পিসি লক টুল খুলছি।" if lang == "bn" else "Opening Anti-Theft Alarm.", "Opening Anti-Theft Alarm.", 0, None)
 
-    bn_unk = "দুঃখিত, ওটার অ্যাক্সেস বা উত্তর আমার কাছে নেই। আমি কেবল এই অ্যাপের ভেতরের স্মার্ট স্ক্যান, ফটো, ডুপ্লিকেট, হ্যাক/রিস্ক ও স্টোরেজ নিয়ে সাহায্য করতে পারি।"
-    en_unk = "Sorry, I don't have access outside S.D.PHONE CLEANER. Ask me to scan storage, find duplicates, check risks, or open UPI Protector and Backup Vault."
-    return (bn_unk if lang == "bn" else en_unk, en_unk, None, None)
+    if any(k in q for k in ("lock", "privacy", "permission", "লক", "প্রাইভেসি", "পারমিশন")):
+        return ("অ্যাপ লক ও প্রাইভেসি পারমিশন টুল খুলছি।" if lang == "bn" else "Opening Privacy & App Lock tools.", "Opening Privacy tools.", 0, None)
+
+    if any(k in q for k in ("apk", "update", "jarvis", "hud", "qr", "আপডেট", "সিকিউরিটি")):
+        return ("রিস্ক স্ক্যানার ও অটো-আপডেট সেকশন খুলে দিচ্ছি।" if lang == "bn" else "Opening Boost, Risk and Updates.", "Opening Risk and Updates.", 4, None)
+
+    if any(k in q for k in ("delete", "remove", "clean", "ডিলিট")):
+        return ("নিরাপত্তার জন্য আমি অটো-ডিলিট করি না—আগে ফাইল সিলেক্ট করে Delete চাপুন ও অনুমতি দিন।" if lang == "bn" else "For your safety, I never auto-delete. Select files, click Delete, and approve permission.", "Select files first and confirm permission to delete.", None, None)
+
+    # 6. Clear Gemini-style bounded fallback for ANY other out-of-scope or random question
+    en_unk = "Sorry, I don't have access or permission outside S.D.PHONE CLEANER. Ask me to run Smart Scan, check if your device is hacked, inspect photos/duplicates, or open any tool."
+    bn_unk = "দুঃখিত, আমি ওই কাজটি করতে পারব না বা বাইরের তথ্যের পারমিশন আমার নেই। তবে অ্যাপের ভেতরের স্মার্ট স্ক্যান, হ্যাক চেক, ফটো, ডুপ্লিকেট বা টুলস নিয়ে সাহায্য করতে পারি।"
+    hi_unk = "माफ़ कीजिए, ऐप के बाहर की जानकारी या अनुमति मेरे पास नहीं है। मैं स्मार्ट स्कैन, हैक चेक, फ़ोटो और टूल्स में मदद कर सकता हूँ।"
+    return (bn_unk if lang == "bn" else hi_unk if lang == "hi" else en_unk, en_unk, None, None)
 
 
 def build_voice_guidance_reply(query: str, language: str = "en") -> tuple[str, int | None]:

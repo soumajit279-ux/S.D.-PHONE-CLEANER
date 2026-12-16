@@ -3,7 +3,7 @@ title S.D.PHONE CLEANER - Windows 11
 cd /d "%~dp0"
 where python >nul 2>nul
 if %errorlevel%==0 (
-    python -c "import PyQt6, psutil, PIL, send2trash, fastapi, uvicorn, qrcode" >nul 2>nul
+    python -c "import PyQt6, psutil, PIL, send2trash, fastapi, uvicorn, qrcode, requests, sounddevice" >nul 2>nul
     if not %errorlevel%==0 (
         echo Installing required Windows dependencies on first run...
         python -m pip install --quiet -r requirements.txt
@@ -15,7 +15,7 @@ if %errorlevel%==0 (
         start "" python app.py
     )
 ) else (
-    py -3 -c "import PyQt6, psutil, PIL, send2trash, fastapi, uvicorn, qrcode" >nul 2>nul
+    py -3 -c "import PyQt6, psutil, PIL, send2trash, fastapi, uvicorn, qrcode, requests, sounddevice" >nul 2>nul
     if not %errorlevel%==0 (
         py -3 -m pip install --quiet -r requirements.txt
     )

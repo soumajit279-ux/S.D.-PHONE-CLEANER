@@ -1,10 +1,10 @@
 {
-  "version": "4.3.8",
-  "version_code": 17,
-  "android_build": 25,
-  "android_version": "4.3.8",
-  "title": "S.D.PHONE CLEANER v4.3.8 — Natural Gemini AI Voice, Safe Built-In Apps Scan & Fast Windows 11 Edition",
-  "notes": "Fixes AI Q&A replies ('what can you do' + honest outside-app bounds), removes digits when speaking your name (e.g. Soumajit279 -> Soumajit), tunes natural non-funny Male/Female voice pitches, removes false Unknown Source risk alerts on built-in OEM/system apps (Notes, etc.), speeds up Windows 11 Smart Scan (personal folders & fast JPEG dHash), fixes Windows Live Mic/Speech TTS fallback and 1-click auto-updater.",
+  "version": "4.3.9",
+  "version_code": 18,
+  "android_build": 26,
+  "android_version": "4.3.9",
+  "title": "S.D.PHONE CLEANER v4.3.9 — Real Bengali/10-Lang AI Voice & Mic, Scrollable Clickable UI & All 18 Tools on Windows 11",
+  "notes": "Fixes Windows native Bengali/Hindi/10-language speech & VAD mic capture, adds AndroidManifest RecognitionService queries + inline Ask dialog + 0.0f confidence fix, silences unprompted startup/scan speech, makes Windows Dashboard scrollable with clickable category cards (Photos/Videos/APKs/Duplicates) & all 18 Phone Manager tools, and ensures 1-click auto-update popup across older versions.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.8/SD_PHONE_CLEANER.apk"
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.9/SD_PHONE_CLEANER.apk"
 }

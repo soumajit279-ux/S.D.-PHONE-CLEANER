@@ -242,8 +242,13 @@ val AI_LANGUAGES = listOf(
     "en" to "English",
     "bn" to "বাংলা (Bengali)",
     "hi" to "हिन्दी (Hindi)",
-    "es" to "Español",
-    "ar" to "العربية"
+    "ta" to "தமிழ் (Tamil)",
+    "te" to "తెలుగు (Telugu)",
+    "mr" to "मराठी (Marathi)",
+    "es" to "Español (Spanish)",
+    "ar" to "العربية (Arabic)",
+    "fr" to "Français (French)",
+    "de" to "Deutsch (German)"
 )
 
 private const val VERSION_JSON_RAW_URL =

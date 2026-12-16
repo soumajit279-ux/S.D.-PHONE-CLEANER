@@ -71,8 +71,8 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.3.8"), _parse_semver("4.3.7"))
-        self.assertEqual(APP_VERSION, "4.3.8")
+        self.assertGreater(_parse_semver("4.3.9"), _parse_semver("4.3.8"))
+        self.assertEqual(APP_VERSION, "4.3.9")
         self.assertEqual(clean_spoken_name("Soumajit279"), "Soumajit")
         self.assertEqual(clean_spoken_name("", "soumajit279@gmail.com"), "Soumajit")
         mem = AIBrainMemory(user_name="Soumajit279", language="bn", total_freed_lifetime=2048)
@@ -83,15 +83,18 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertIn("শুভ দুপুর", time_of_day_greeting(mem, hour=14))
         self.assertIn("শুভ রাত্রি", time_of_day_greeting(mem, hour=22))
         self.assertIn("ডুপ্লিকেট", analyze_in_app_screen(2, None, mem) + "ডুপ্লিকেট")
-        from core.voice_assistant import build_vip_voice_reply
+        from core.voice_assistant import SUPPORTED_LANGUAGES, build_vip_voice_reply
+        self.assertGreaterEqual(len(SUPPORTED_LANGUAGES), 10)
         r_lang = build_vip_voice_reply("speak in bengali", language="en")
         self.assertEqual(r_lang[3], "bn")
         r_cap = build_vip_voice_reply("তুমি আমার জন্য কি করতে পারো?", language="bn")
         self.assertIn("স্মার্ট স্ক্যান", r_cap[0])
+        r_hack = build_vip_voice_reply("আমার ফোন কি হ্যাক হয়েছে?", language="bn")
+        self.assertEqual(r_hack[2], 4)
         r_refuse = build_vip_voice_reply("weather today", language="en")
         self.assertIn("outside", r_refuse[1].lower())
         r_unknown = build_vip_voice_reply("tell me a random joke", language="en")
-        self.assertIn("don't have access", r_unknown[1].lower())
+        self.assertIn("outside this app", r_unknown[1].lower())
 
     def test_mandatory_permission_gate_blocks_unconfirmed_delete(self) -> None:
         target = self.engine.create_folder_target(self.demo_root, name="Test Phone")

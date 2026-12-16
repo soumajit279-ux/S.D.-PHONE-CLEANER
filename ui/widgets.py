@@ -6,7 +6,7 @@ import math
 import os
 from typing import Callable
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (
 
 from core.classifier import format_bytes, format_timestamp
 from core.models import BackendType, CategoryStats, DuplicateGroup, FileCategory, FileItem
-from core.voice_assistant import SUPPORTED_LANGUAGES, VOICE_PERSONAS, AIBrainMemory, WindowsVoiceGuide
+from core.voice_assistant import SUPPORTED_LANGUAGES, VOICE_PERSONAS, AIBrainMemory, WindowsVoiceGuide, clean_spoken_name
 
 CATEGORY_COLORS = {
     FileCategory.PHOTOS: "#1A73E8",   # Primary Blue
@@ -37,7 +37,9 @@ CATEGORY_COLORS = {
 
 
 class StatCard(QFrame):
-    """Elevated Blue & White card with pastel icon tile, micro badge & metric."""
+    """Elevated Blue & White card with pastel icon tile, micro badge & metric (clickable)."""
+
+    clicked = pyqtSignal()
 
     def __init__(
         self,
@@ -50,8 +52,10 @@ class StatCard(QFrame):
     ) -> None:
         super().__init__()
         self.setObjectName("Card")
+        self.setMinimumHeight(94)
+        self._clickable = False
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(14, 14, 14, 14)
+        outer.setContentsMargins(14, 12, 14, 12)
         outer.setSpacing(12)
 
         # Split emoji icon if present cleanly
@@ -97,6 +101,16 @@ class StatCard(QFrame):
     def update_values(self, value: str, subtitle: str) -> None:
         self.lbl_value.setText(value)
         self.lbl_sub.setText(subtitle)
+
+    def set_clickable(self, enabled: bool = True) -> None:
+        self._clickable = enabled
+        if enabled:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mousePressEvent(self, event) -> None:
+        if self._clickable and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
 
 
 class LiveAuroraHero(QFrame):
@@ -958,7 +972,20 @@ class AISetupDialog(QDialog):
         self.memory.language = str(self.combo_lang.currentData() or "en")
         self.memory.voice_persona = str(self.combo_voice.currentData() or "female_warm")
         self.voice.set_enabled(True)
-        self.voice.speak("Hello! I am your S.D. Phone Cleaner AI assistant. I only read screens inside this app to help you clean safely.")
+        clean = clean_spoken_name(self.inp_name.text(), self.inp_email.text())
+        who = f" {clean}" if clean else ""
+        samples = {
+            "bn": (f"হ্যালো{who}! আমি এস ডি এআই অ্যাসিস্ট্যান্ট। এখন আমি পরিষ্কার বাংলায় কথা বলছি।", f"Hello{who}! Testing Bengali assistant."),
+            "hi": (f"नमस्ते{who}! मैं एस डी एआई असिस्टेंट हूँ।", f"Hello{who}! Testing Hindi assistant."),
+            "ta": (f"வணக்கம்{who}! நான் S.D. AI உதவியாளர்.", f"Hello{who}!"),
+            "te": (f"నమస్కారం{who}! నేను S.D. AI సహాయకుడిని.", f"Hello{who}!"),
+            "mr": (f"नमस्कार{who}! मी S.D. AI मदतनीस आहे.", f"Hello{who}!"),
+        }
+        msg, fb = samples.get(
+            self.memory.language,
+            (f"Hello{who}! I am your S.D. Phone Cleaner AI assistant.", f"Hello{who}! I am your S.D. Phone Cleaner AI assistant."),
+        )
+        self.voice.speak(msg, english_fallback=fb)
 
     def _save(self) -> None:
         self.memory.user_name = self.inp_name.text().strip()
