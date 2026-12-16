@@ -71,8 +71,8 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.3.17"), _parse_semver("4.3.16"))
-        self.assertEqual(APP_VERSION, "4.3.17")
+        self.assertGreater(_parse_semver("4.3.18"), _parse_semver("4.3.17"))
+        self.assertEqual(APP_VERSION, "4.3.18")
         self.assertEqual(clean_spoken_name("Soumajit279"), "Soumajit")
         self.assertEqual(clean_spoken_name("", "soumajit279@gmail.com"), "Soumajit")
         mem = AIBrainMemory(user_name="Soumajit279", language="bn", total_freed_lifetime=2048)
@@ -252,6 +252,45 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(r_boost[2], 4)
         r_hear = build_vip_voice_reply("আমার কথা শুনতে পাচ্ছো?", language="bn")
         self.assertIn("শুনতে পাচ্ছি", r_hear[0])
+        r_cap_hear = build_vip_voice_reply("তুমি আমার জন্য কী করতে পারো বা শুনতে পাচ্ছো কিনা", language="bn")
+        self.assertIn("শুনতে পাচ্ছি", r_cap_hear[0])
+        self.assertIn("স্মার্ট স্ক্যান", r_cap_hear[0])
+        r_smart = build_vip_voice_reply("স্মার্ট স্ক্যান করো", language="bn")
+        self.assertIn("স্মার্ট স্ক্যান", r_smart[0])
+        self.assertEqual(r_smart[2], 0)
+
+    def test_human_voice_classifier_ignores_knocks_and_coughs(self) -> None:
+        import array
+        import math
+        import random
+        from core.voice_assistant import _analyze_pcm16_speech
+
+        sr = 16000
+        n = 800  # 50 ms frame
+
+        # 1. Voiced human speech (~155 Hz harmonic vowel) -> MUST be accepted
+        voiced_pcm = array.array(
+            "h",
+            (int(4200 * (0.7 * math.sin(2 * math.pi * 155 * i / sr) + 0.3 * math.sin(2 * math.pi * 310 * i / sr))) for i in range(n)),
+        ).tobytes()
+        rms_v, is_voiced, is_band = _analyze_pcm16_speech(voiced_pcm, sample_rate=sr, min_rms=500.0)
+        self.assertGreater(rms_v, 1000.0)
+        self.assertTrue(is_voiced)
+        self.assertTrue(is_band)
+
+        # 2. Desk knock ('thock' impulse spike at start, silence after) -> MUST be rejected
+        knock = [0] * n
+        for i in range(18):
+            knock[i] = int(28000 * math.exp(-i / 3.5) * math.sin(i * 1.1))
+        knock_pcm = array.array("h", knock).tobytes()
+        _, is_voiced_k, _ = _analyze_pcm16_speech(knock_pcm, sample_rate=sr, min_rms=500.0)
+        self.assertFalse(is_voiced_k)
+
+        # 3. Unvoiced harsh cough / noise burst -> MUST be rejected as non-voiced
+        rng = random.Random(42)
+        cough_pcm = array.array("h", (int(rng.uniform(-7500, 7500)) for _ in range(n))).tobytes()
+        _, is_voiced_c, _ = _analyze_pcm16_speech(cough_pcm, sample_rate=sr, min_rms=500.0)
+        self.assertFalse(is_voiced_c)
 
 
 if __name__ == "__main__":

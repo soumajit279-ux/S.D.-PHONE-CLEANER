@@ -300,8 +300,9 @@ class WindowsVoiceGuide:
                 block_frames = max(160, int(sr * 0.05))
                 start_t = time.monotonic()
                 echo_samples: list[float] = []
-                gate = 520.0
-                hot = 0
+                gate = 620.0
+                voiced_hits = 0
+                gap_miss = 0
                 triggered = False
                 with sd.RawInputStream(device=dev_arg, samplerate=sr, channels=1, dtype="int16", blocksize=block_frames) as stream:
                     while True:
@@ -312,21 +313,26 @@ class WindowsVoiceGuide:
                             break
                         data, _ov = stream.read(block_frames)
                         elapsed = time.monotonic() - start_t
-                        if elapsed < 0.40:
+                        if elapsed < 0.55:
                             continue
-                        rms = _pcm16_rms(bytes(data))
-                        if elapsed < 0.65:
+                        raw = bytes(data)
+                        rms, is_voiced, _band = _analyze_pcm16_speech(raw, sample_rate=sr, min_rms=gate)
+                        if elapsed < 0.85:
                             echo_samples.append(rms)
                             base = sum(echo_samples) / max(1, len(echo_samples))
-                            gate = max(520.0, base * 1.90)
+                            gate = max(620.0, base * 2.15)
                             continue
-                        if rms >= gate:
-                            hot += 1
-                            if hot >= 2:
+                        # Only sustained periodic human vocal speech triggers barge-in (ignores coughs & knocks!)
+                        if is_voiced:
+                            voiced_hits += 1
+                            gap_miss = 0
+                            if voiced_hits >= 5:
                                 triggered = True
                                 break
                         else:
-                            hot = 0
+                            gap_miss += 1
+                            if gap_miss >= 2:
+                                voiced_hits = 0
                 if triggered:
                     self._barge_triggered_gen = my_gen
                     self.stop()
@@ -571,6 +577,92 @@ def _pcm16_rms(pcm_bytes: bytes) -> float:
     return math.sqrt(total / len(samples))
 
 
+def _analyze_pcm16_speech(
+    pcm_bytes: bytes,
+    sample_rate: int = 16000,
+    min_rms: float = 120.0,
+) -> tuple[float, bool, bool]:
+    """Classify a PCM16 mono frame: returns (rms, is_voiced_human_speech, is_speech_band) rejecting knocks & coughs."""
+    if len(pcm_bytes) < 64:
+        return (0.0, False, False)
+    samples = array.array("h")
+    usable = len(pcm_bytes) - (len(pcm_bytes) % 2)
+    samples.frombytes(pcm_bytes[:usable])
+    n = len(samples)
+    if n < 32:
+        return (0.0, False, False)
+
+    mean_dc = sum(samples) / float(n)
+    total_sq = 0.0
+    peak = 0.0
+    crossings = 0
+    alpha = min(0.80, (2.0 * math.pi * 1350.0) / float(max(8000, sample_rate)))
+    lp = 0.0
+    low_sq = 0.0
+    decim_step = max(1, int(round(sample_rate / 8000.0)))
+    lp_decim: list[float] = []
+    prev_pos = (samples[0] - mean_dc) >= 0.0
+
+    for idx, raw_s in enumerate(samples):
+        x = raw_s - mean_dc
+        total_sq += x * x
+        ax = abs(x)
+        if ax > peak:
+            peak = ax
+        cur_pos = x >= 0.0
+        if idx > 0 and cur_pos != prev_pos:
+            crossings += 1
+        prev_pos = cur_pos
+        lp += alpha * (x - lp)
+        low_sq += lp * lp
+        if idx % decim_step == 0:
+            lp_decim.append(lp)
+
+    rms = math.sqrt(total_sq / float(n))
+    if rms < min_rms:
+        return (rms, False, False)
+
+    crest = peak / max(rms, 1e-6)
+    low_ratio = low_sq / max(total_sq, 1.0)
+    zcr = crossings / float(max(1, n - 1))
+
+    # Reject transient knocks/claps (crest > 5.8) and broadband cough/hiss bursts (low_ratio < 0.34 or zcr > 0.25)
+    is_speech_band = (crest <= 5.8) and (low_ratio >= 0.34) and (0.01 <= zcr <= 0.25)
+    if not is_speech_band or len(lp_decim) < 60:
+        return (rms, False, False)
+
+    m = len(lp_decim)
+    lp_mean = sum(lp_decim) / float(m)
+    lp_zm = [v - lp_mean for v in lp_decim]
+    eff_sr = float(sample_rate) / float(decim_step)
+    min_lag = max(10, int(eff_sr / 340.0))
+    max_lag = min(m // 2 - 2, int(eff_sr / 75.0))
+    if max_lag <= min_lag:
+        return (rms, False, is_speech_band)
+
+    best_corr = 0.0
+    for lag in range(min_lag, max_lag + 1):
+        seg = m - lag
+        dot = 0.0
+        e0 = 0.0
+        e1 = 0.0
+        for i in range(seg):
+            a = lp_zm[i]
+            b = lp_zm[i + lag]
+            dot += a * b
+            e0 += a * a
+            e1 += b * b
+        denom = math.sqrt(e0 * e1)
+        if denom > 1e-6:
+            c = dot / denom
+            if c > best_corr:
+                best_corr = c
+                if best_corr >= 0.72:
+                    break
+
+    return (rms, best_corr >= 0.50, is_speech_band)
+
+
 def _record_mic_wav_vad(
     max_sec: float = 9.0,
     device_index: int = -1,
@@ -603,35 +695,42 @@ def _record_mic_wav_vad(
         pre_roll: list[bytes] = []
         captured_blocks: list[bytes] = []
         heard_voice = False
-        hot_blocks = 0
+        voiced_start = 0
+        band_start = 0
         silent_blocks = 0
-        max_blocks = max(20, int(max_sec / block_dur))
-        wait_limit_blocks = max(18, int(6.8 / block_dur))
+        max_blocks = max(30, int(max_sec / block_dur))
+        wait_limit_blocks = max(25, int(min(max_sec - 2.0, 10.5) / block_dur))
 
         ambient_samples: list[float] = []
-        speech_gate = 70.0
+        speech_gate = 65.0
         with sd.RawInputStream(device=dev_arg, samplerate=use_sr, channels=1, dtype="int16", blocksize=block_frames) as stream:
             for idx in range(max_blocks):
                 if cancel_event is not None and cancel_event.is_set():
                     return (False, "__CANCELLED__")
                 data, _overflow = stream.read(block_frames)
                 raw = bytes(data)
-                rms = _pcm16_rms(raw)
-                if idx < 2 and not heard_voice:
-                    ambient_samples.append(rms)
+                if idx < 3 and not heard_voice:
+                    rms0 = _pcm16_rms(raw)
+                    ambient_samples.append(rms0)
                     avg_amb = sum(ambient_samples) / len(ambient_samples)
-                    speech_gate = max(65.0, min(280.0, avg_amb * 1.95))
+                    speech_gate = max(60.0, min(200.0, avg_amb * 1.85))
                     pre_roll.append(raw)
                     continue
+                rms, is_voiced, is_band = _analyze_pcm16_speech(raw, sample_rate=use_sr, min_rms=speech_gate)
                 if not heard_voice:
                     pre_roll.append(raw)
-                    if len(pre_roll) > 8:
+                    if len(pre_roll) > 10:
                         pre_roll.pop(0)
-                    if rms >= speech_gate:
-                        hot_blocks += 1
+                    if is_voiced:
+                        voiced_start += 1
+                        band_start += 1
+                    elif is_band:
+                        band_start += 1
                     else:
-                        hot_blocks = 0
-                    if hot_blocks >= 2 or rms >= max(115.0, speech_gate * 1.25):
+                        # Ignore sharp knocks, clicks & cough turbulence — never false-start or cut listening!
+                        voiced_start = 0
+                        band_start = 0
+                    if voiced_start >= 2 or (band_start >= 4 and rms >= speech_gate * 1.15):
                         heard_voice = True
                         silent_blocks = 0
                         captured_blocks.extend(pre_roll)
@@ -640,11 +739,11 @@ def _record_mic_wav_vad(
                         return (False, "__TIMEOUT__")
                 else:
                     captured_blocks.append(raw)
-                    if rms >= speech_gate * 0.80:
+                    if is_voiced or (is_band and rms >= speech_gate * 0.65) or rms >= speech_gate * 0.90:
                         silent_blocks = 0
                     else:
                         silent_blocks += 1
-                        if silent_blocks >= 12 and len(captured_blocks) >= 8:
+                        if silent_blocks >= 22 and len(captured_blocks) >= 10:
                             break
 
         if cancel_event is not None and cancel_event.is_set():
@@ -1013,11 +1112,14 @@ def build_vip_voice_reply(
     # 1b. Capabilities / What can you do
     if any(k in q for k in (
         "what can you do", "who are you", "capabilities", "feature", "help",
-        "কী করতে পারো", "কি করতে পারো", "কী পারো", "কি পারো", "কি কি কাজ", "কী কী কাজ", "কি কি পারো", "কী কী পারো", "তুমি কে", "সাহায্য",
+        "কী করতে পারো", "কি করতে পারো", "কী পারো", "কি পারো", "করতে পারবে", "কি কি করবে", "কী কী করবে",
+        "কি কি কাজ", "কী কী কাজ", "কি কি পারো", "কী কী পারো", "তুমি কে", "সাহায্য",
         "ki korte paro", "ki paro", "ki koro", "kya kar sakte", "क्या कर सकते",
     )):
-        en_cap = f"{who}I can run Smart Scan, check if your device is hacked, inspect risky APKs/EXEs, find duplicate photos & files, check Battery mAh, Data Usage, UPI Protector, and open Backup Vault. Outside this app, I don't have access."
-        bn_cap = f"{who}আমি এই অ্যাপের ভেতরের সব কাজ করতে পারি—স্মার্ট স্ক্যান, ডিভাইস হ্যাক বা ভাইরাস চেক, ডুপ্লিকেট ফটো ও ফাইল খোঁজা, ব্যাটারি ও ডেটা ইউজেস দেখা, এবং UPI প্রোটেক্টর ও ব্যাকআপ ভল্ট খোলা। তবে অ্যাপের বাইরের কাজের পারমিশন আমার নেই।"
+        hear_ack = "হ্যাঁ একদম পরিষ্কার শুনতে পাচ্ছি! " if "শুন" in q or "hear" in q else ""
+        en_ack = "Yes, I can hear you clearly! " if "hear" in q else ""
+        en_cap = f"{who}{en_ack}I can run Smart Scan, check if your device is hacked, inspect risky APKs/EXEs, find duplicate photos & files, check Battery mAh, Data Usage, UPI Protector, and open Backup Vault. Outside this app, I don't have access."
+        bn_cap = f"{who}{hear_ack}আমি এই অ্যাপের ভেতরের সব কাজ করতে পারি—স্মার্ট স্ক্যান, ডিভাইস হ্যাক বা ভাইরাস চেক, ডুপ্লিকেট ফটো ও ফাইল খোঁজা, ব্যাটারি ও ডেটা ইউজেস দেখা, এবং UPI প্রোটেক্টর ও ব্যাকআপ ভল্ট খোলা। তবে অ্যাপের বাইরের কাজের পারমিশন আমার নেই।"
         hi_cap = f"{who}मैं इस ऐप के अंदर स्मार्ट स्कैन, डिवाइस हैक चेक, डुप्लीकेट फ़ोटो/फ़ाइलें, बैटरी, डेटा यूज़ेज, UPI प्रोटेक्टर और बैकअप वॉल्ट में मदद कर सकता हूँ—ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है।"
         return (bn_cap if lang == "bn" else hi_cap if lang == "hi" else en_cap, en_cap, None, None)
 
@@ -1222,8 +1324,11 @@ def build_vip_voice_reply(
             None,
         )
 
-    if any(k in q for k in ("optimis", "optimiz", "smart", "scan", "storage", "space", "total", "স্ক্যান", "স্টোরেজ", "জায়গা", "জায়গা", "অপ্টিমাইজ", "অপটিমাইজ")):
-        if "optimis" in q or "optimiz" in q or "smart" in q or "অপ্টিমাইজ" in q or "অপটিমাইজ" in q or "স্ক্যান" in q:
+    if any(k in q for k in (
+        "optimis", "optimiz", "smart", "smart skin", "smack scan", "start scan", "scan", "storage", "space", "total",
+        "স্ক্যান", "স্মার্ট", "সমার্ট", "স্মাট", "মাঠ স্ক্যান", "স্টোরেজ", "জায়গা", "জায়গা", "অপ্টিমাইজ", "অপটিমাইজ",
+    )):
+        if any(k in q for k in ("optimis", "optimiz", "smart", "smack", "start scan", "অপ্টিমাইজ", "অপটিমাইজ", "স্ক্যান", "স্মার্ট", "সমার্ট", "স্মাট")):
             return ("এখনই স্মার্ট স্ক্যান ও অপ্টিমাইজ শুরু করছি।" if lang == "bn" else "Starting Smart Scan right now.", "Starting Smart Scan right now.", 0, None)
         if scan is not None:
             return (f"স্ক্যান করা {len(scan.files)}টি ফাইলের মোট সাইজ {format_bytes(scan.total_bytes_scanned)}।" if lang == "bn" else f"Scanned {len(scan.files)} files ({format_bytes(scan.total_bytes_scanned)}).", f"Scanned {len(scan.files)} files.", 0, None)

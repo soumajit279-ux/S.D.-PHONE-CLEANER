@@ -92,9 +92,94 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+private fun isHumanVoiceFrame(
+    frame: ShortArray,
+    length: Int,
+    sampleRate: Int = 16000,
+    minRms: Double = 1750.0
+): Boolean {
+    if (length < 64) return false
+    var sum = 0.0
+    for (i in 0 until length) sum += frame[i].toDouble()
+    val mean = sum / length.toDouble()
+
+    var totalSq = 0.0
+    var peak = 0.0
+    var crossings = 0
+    val alpha = ((2.0 * PI * 1350.0) / sampleRate.coerceAtLeast(8000)).coerceAtMost(0.80)
+    var lp = 0.0
+    var lowSq = 0.0
+    val decimStep = (sampleRate / 8000).coerceAtLeast(1)
+    val decimCap = (length / decimStep) + 2
+    val lpDecim = DoubleArray(decimCap)
+    var decimLen = 0
+    var prevPos = (frame[0] - mean) >= 0.0
+
+    for (i in 0 until length) {
+        val x = frame[i] - mean
+        totalSq += x * x
+        val ax = abs(x)
+        if (ax > peak) peak = ax
+        val curPos = x >= 0.0
+        if (i > 0 && curPos != prevPos) crossings++
+        prevPos = curPos
+        lp += alpha * (x - lp)
+        lowSq += lp * lp
+        if (i % decimStep == 0 && decimLen < decimCap) {
+            lpDecim[decimLen++] = lp
+        }
+    }
+
+    val rms = sqrt(totalSq / length.toDouble())
+    if (rms < minRms) return false
+
+    val crest = peak / rms.coerceAtLeast(1e-6)
+    val lowRatio = lowSq / totalSq.coerceAtLeast(1.0)
+    val zcr = crossings.toDouble() / (length - 1).coerceAtLeast(1)
+    // Reject impulses/knocks (crest > 5.8) and broadband cough/noise hiss (lowRatio < 0.34 or high zcr)
+    if (crest > 5.8 || lowRatio < 0.34 || zcr < 0.01 || zcr > 0.25 || decimLen < 60) {
+        return false
+    }
+
+    var lpSum = 0.0
+    for (i in 0 until decimLen) lpSum += lpDecim[i]
+    val lpMean = lpSum / decimLen.toDouble()
+    for (i in 0 until decimLen) lpDecim[i] -= lpMean
+
+    val effSr = sampleRate.toDouble() / decimStep.toDouble()
+    val minLag = (effSr / 340.0).toInt().coerceAtLeast(10)
+    val maxLag = (effSr / 75.0).toInt().coerceAtMost(decimLen / 2 - 2)
+    if (maxLag <= minLag) return false
+
+    var bestCorr = 0.0
+    for (lag in minLag..maxLag) {
+        val seg = decimLen - lag
+        var dot = 0.0
+        var e0 = 0.0
+        var e1 = 0.0
+        for (i in 0 until seg) {
+            val a = lpDecim[i]
+            val b = lpDecim[i + lag]
+            dot += a * b
+            e0 += a * a
+            e1 += b * b
+        }
+        val denom = sqrt(e0 * e1)
+        if (denom > 1e-6) {
+            val corr = dot / denom
+            if (corr > bestCorr) {
+                bestCorr = corr
+                if (bestCorr >= 0.72) break
+            }
+        }
+    }
+    return bestCorr >= 0.50
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -550,27 +635,25 @@ fun SDPhoneCleanerApp() {
                 val startMs = System.currentTimeMillis()
                 val frame = ShortArray(640) // 40ms @ 16kHz
                 var hotFrames = 0
+                var missFrames = 0
                 while (bargeInRunning.get()) {
                     val read = rec.read(frame, 0, frame.size)
                     if (read <= 0) break
-                    if (System.currentTimeMillis() - startMs < 500L) continue
-                    var sumSq = 0.0
-                    for (i in 0 until read) {
-                        val s = frame[i].toDouble()
-                        sumSq += s * s
-                    }
-                    val rms = sqrt(sumSq / read.coerceAtLeast(1))
-                    if (rms > 1650.0) {
+                    if (System.currentTimeMillis() - startMs < 600L) continue
+                    // Require sustained human vocal pitch frames so coughs & knocks never stop AI speech!
+                    if (isHumanVoiceFrame(frame, read, sampleRate = sampleRate, minRms = 1750.0)) {
                         hotFrames++
-                        if (hotFrames >= 3) {
+                        missFrames = 0
+                        if (hotFrames >= 6) {
                             bargeInRunning.set(false)
                             break
                         }
                     } else {
-                        hotFrames = 0
+                        missFrames++
+                        if (missFrames >= 2) hotFrames = 0
                     }
                 }
-                val triggered = !bargeInRunning.get() && hotFrames >= 3
+                val triggered = !bargeInRunning.get() && hotFrames >= 6
                 try { aec?.release() } catch (_: Throwable) {}
                 try { rec.stop() } catch (_: Throwable) {}
                 try { rec.release() } catch (_: Throwable) {}
@@ -1185,7 +1268,7 @@ fun SDPhoneCleanerApp() {
                     micListeningNow = false
                     micConsecutiveErrors = 0
                     val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-                    if (scores != null && scores.isNotEmpty() && scores[0] > 0.01f && scores[0] < 0.22f) {
+                    if (scores != null && scores.isNotEmpty() && scores[0] > 0.01f && scores[0] < 0.25f) {
                         if (liveMicOn) scheduleAutoRelisten(320L)
                         return
                     }

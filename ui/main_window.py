@@ -314,7 +314,7 @@ class VoiceListenWorker(QThread):
 
     def run(self) -> None:
         ok, txt = listen_windows_voice_command(
-            timeout_sec=9,
+            timeout_sec=14,
             language=self.language,
             device_index=self.device_index,
             cancel_event=self.cancel_event,
@@ -1448,7 +1448,7 @@ class MainWindow(QMainWindow):
             self._refresh_pc_metrics()
         elif any(k in q for k in ("update", "আপডেট")):
             self.check_for_updates(silent=False)
-        elif any(k in q for k in ("scan", "optimis", "optimiz", "স্ক্যান", "অপ্টিমাইজ", "অপটিমাইজ")) and "dup" not in q and "photo" not in q:
+        elif any(k in q for k in ("scan", "optimis", "optimiz", "smart", "smack", "স্ক্যান", "স্মার্ট", "সমার্ট", "স্মাট", "অপ্টিমাইজ", "অপটিমাইজ")) and "dup" not in q and "photo" not in q:
             self.start_scan()
         elif any(k in q for k in ("photo", "pic", "ফটো", "ছবি")) and "dup" not in q:
             self.open_category_view(FileCategory.PHOTOS)
@@ -1540,6 +1540,8 @@ class MainWindow(QMainWindow):
 
     # ---------------- SCANNING ----------------
     def start_scan(self) -> None:
+        if not self.targets:
+            self.refresh_devices()
         if not self.targets:
             QMessageBox.information(self, "S.D.PHONE CLEANER", "Please select a folder, connect your phone via USB MTP, or click 'Sample Phone'.")
             return
