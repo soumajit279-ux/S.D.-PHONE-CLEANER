@@ -42,6 +42,11 @@ def compute_dhash(image_path: str | Path, hash_size: int = 8) -> int | None:
     """Compute 64-bit difference hash (dHash) for detecting visually similar photos."""
     try:
         with Image.open(image_path) as img:
+            if (img.format or "").upper() == "JPEG":
+                try:
+                    img.draft("L", (64, 64))
+                except Exception:
+                    pass
             img = ImageOps.exif_transpose(img).convert("L")
             resized = img.resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS)
             pixels = list(

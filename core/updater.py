@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
 import time
+import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-import requests
 
-APP_VERSION = "4.3.7"
+try:
+    import requests as _requests
+except ImportError:
+    _requests = None
+
+APP_VERSION = "4.3.8"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
 
@@ -34,18 +40,24 @@ def _parse_semver(v: str) -> tuple[int, ...]:
     return tuple(nums)
 
 
+def _http_get_bytes(url: str, timeout: int = 10) -> tuple[int, bytes]:
+    headers = {"User-Agent": "SD-PHONE-CLEANER", "Cache-Control": "no-cache, no-store", "Pragma": "no-cache"}
+    if _requests is not None:
+        resp = _requests.get(url, timeout=timeout, headers=headers)
+        return resp.status_code, resp.content
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return int(getattr(resp, "status", 200)), resp.read()
+
+
 def check_windows_update(current_version: str = APP_VERSION, timeout: int = 6) -> WinUpdateInfo | None:
     """Return WinUpdateInfo if GitHub main has a newer version, else None."""
     try:
         cache_bust = f"{VERSION_JSON_URL}?cb={int(time.time())}"
-        resp = requests.get(
-            cache_bust,
-            timeout=timeout,
-            headers={"User-Agent": "SD-PHONE-CLEANER", "Cache-Control": "no-cache, no-store", "Pragma": "no-cache"},
-        )
-        if resp.status_code != 200:
+        status, raw = _http_get_bytes(cache_bust, timeout=timeout)
+        if status != 200:
             return None
-        data = resp.json()
+        data = json.loads(raw.decode("utf-8"))
         latest = str(data.get("version", "")).strip()
         if not latest:
             return None
@@ -65,27 +77,31 @@ def download_and_apply_update(zip_url: str, app_root: str | Path) -> tuple[bool,
     """Download latest Windows 11 archive from GitHub and update local files safely."""
     root = Path(app_root)
     try:
-        resp = requests.get(zip_url, timeout=45, headers={"User-Agent": "SD-PHONE-CLEANER"})
-        if resp.status_code != 200:
-            return False, f"Download failed (HTTP {resp.status_code})"
+        status, raw_zip = _http_get_bytes(zip_url, timeout=45)
+        if status != 200:
+            return False, f"Download failed (HTTP {status})"
 
         updated_count = 0
-        with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
-            members = zf.namelist()
+        with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+            members = [m for m in zf.namelist() if m and not m.endswith("/")]
             if not members:
                 return False, "Empty update archive"
-            top_prefix = members[0].split("/")[0] + "/"
+            first_root = members[0].split("/", 1)[0]
+            has_single_top_dir = "/" in members[0] and all(m.startswith(first_root + "/") for m in members)
+            top_prefix = (first_root + "/") if has_single_top_dir else ""
             for member in members:
-                if member.endswith("/") or not member.startswith(top_prefix):
-                    continue
-                rel = member[len(top_prefix) :]
+                rel = member[len(top_prefix) :] if top_prefix else member
                 if not rel or rel.startswith(".git"):
                     continue
                 dest = root / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(member) as src, open(dest, "wb") as dst:
+                tmp_dest = dest.with_name(dest.name + ".upd_tmp")
+                with zf.open(member) as src, open(tmp_dest, "wb") as dst:
                     shutil.copyfileobj(src, dst)
+                os.replace(tmp_dest, dest)
                 updated_count += 1
-        return True, f"Updated {updated_count} files successfully! Please restart the app to use the new features."
+        if updated_count == 0:
+            return False, "Update archive contained no matching files."
+        return True, f"Updated {updated_count} files successfully! Click Yes to restart the updated app."
     except Exception as exc:
         return False, f"Update error: {exc}"

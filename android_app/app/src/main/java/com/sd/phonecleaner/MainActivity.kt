@@ -351,7 +351,8 @@ fun SDPhoneCleanerApp() {
             in 17..20 -> "evening"
             else -> "night"
         }
-        val who = if (st.userName.isNotBlank()) " ${st.userName}" else ""
+        val cleaned = cleanSpokenName(st.userName, st.userEmail)
+        val who = if (cleaned.isNotBlank()) " $cleaned" else ""
         return when (st.languageCode) {
             "bn" -> {
                 val g = mapOf("morning" to "শুভ সকাল", "afternoon" to "শুভ দুপুর", "evening" to "শুভ সন্ধ্যা", "night" to "শুভ রাত্রি")[slot]!!
@@ -383,6 +384,7 @@ fun SDPhoneCleanerApp() {
     var liveMicOn by remember { mutableStateOf(false) }
     var micListeningNow by remember { mutableStateOf(false) }
     var lastHeardText by remember { mutableStateOf<String?>(null) }
+    var lastAiReply by remember { mutableStateOf<String?>(null) }
     var requestSmartScanTick by remember { mutableStateOf(0) }
     var requestOptimiseTick by remember { mutableStateOf(0) }
     var requestHackScanTick by remember { mutableStateOf(0) }
@@ -421,9 +423,21 @@ fun SDPhoneCleanerApp() {
                 saveAiBrainState(context, upd)
                 "हाँ बिल्कुल! अब से मैं हिंदी में बात करूँगा। बताइए क्या चेक करना है?"
             }
+            "what can you do" in spoken || "who are you" in spoken || "capabilities" in spoken || "help" in spoken || "feature" in spoken ||
+                "কী করতে পারো" in spoken || "কি করতে পারো" in spoken || "কী পারো" in spoken || "কি পারো" in spoken || "কি কি" in spoken || "কী কী" in spoken || "তুমি কে" in spoken || "সাহায্য" in spoken ||
+                "ki korte paro" in spoken || "ki paro" in spoken -> {
+                when (lang) {
+                    "bn" -> "আমি S.D.PHONE CLEANER অ্যাপের ভেতর আপনার সব কাজ করে দিতে পারি—স্মার্ট স্ক্যান, সিস্টেম অপ্টিমাইজ, ফোন হ্যাক চেক, ডুপ্লিকেট ফটো ও ফাইল খোঁজা, ব্যাটারি mAh ও UPI প্রোটেক্টর দেখা। তবে অ্যাপের বাইরের কাজের অ্যাক্সেস আমার নেই।"
+                    "hi" -> "मैं S.D.PHONE CLEANER ऐप के अंदर के सभी काम कर सकता हूँ—स्मार्ट स्कैन, सिस्टम ऑप्टिमाइज़, फ़ोन हैक चेक, डुप्लीकेट फ़ोटो व फ़ाइलें खोजना, बैटरी mAh और UPI प्रोटेक्टर। ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है।"
+                    else -> "I can handle everything inside S.D.PHONE CLEANER — Smart Scan, RAM Optimise, Phone Hack Check, Duplicate Photos & Files, Battery mAh, and UPI Protector. I don't have access outside this app."
+                }
+            }
             "weather" in spoken || "news" in spoken || "cricket" in spoken || "youtube" in spoken || "আবহাওয়া" in spoken || "খবর" in spoken -> {
-                if (lang == "bn") "দুঃখিত, আমি কেবল S.D.PHONE CLEANER অ্যাপের ভেতরের স্ক্রিন দেখতে ও সাহায্য করতে পারি—বাইরের তথ্যের অ্যাক্সেস আমার নেই।"
-                else "Sorry, I can only inspect files and tools inside S.D.PHONE CLEANER — I don't have access outside this app."
+                when (lang) {
+                    "bn" -> "দুঃখিত, ওটার অ্যাক্সেস আমার নেই—আমি কেবল S.D.PHONE CLEANER অ্যাপের ভেতরের স্ক্রিন ও ফাইল নিয়েই সাহায্য করতে পারি।"
+                    "hi" -> "माफ़ कीजिए, ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है—मैं केवल S.D.PHONE CLEANER के अंदर मदद कर सकता हूँ।"
+                    else -> "Sorry, I don't have access outside S.D.PHONE CLEANER — I can only help with files, scans, and tools inside this app."
+                }
             }
             "hack" in spoken || "spy" in spoken || "হ্যাক" in spoken || "হ্যাকিং" in spoken || "নিরাপদ" in spoken || "safe" in spoken -> {
                 requestHackScanTick++
@@ -545,7 +559,11 @@ fun SDPhoneCleanerApp() {
                 if (lang == "bn") "রিসেন্ট ডিলিটেড ও ব্যাকআপ ভল্ট খুলে দিচ্ছি—এখান থেকে ডিলিট করা ফটো-ভিডিও রিস্টোর করতে পারবেন।"
                 else "Opening Recent Deleted & Backup Vault to restore deleted photos, videos, and files."
             }
-            else -> ""
+            else -> when (lang) {
+                "bn" -> "দুঃখিত, এ বিষয়ে আমার অ্যাক্সেস নেই বা এটি অ্যাপের বাইরের প্রশ্ন। আমি কেবল এই অ্যাপের ভেতরের স্মার্ট স্ক্যান, ফোন হ্যাক চেক, ডুপ্লিকেট ফটো, ব্যাটারি ও স্টোরেজ নিয়ে সাহায্য করতে পারি।"
+                "hi" -> "माफ़ कीजिए, इस बारे में मेरे पास जानकारी या एक्सेस नहीं है। मैं केवल इस ऐप के अंदर स्मार्ट स्कैन, हैक चेक, डुप्लीकेट फ़ाइलें और स्टोरेज में मदद कर सकता हूँ।"
+                else -> "Sorry, I can't answer that — I don't have access outside S.D.PHONE CLEANER. Ask me to Smart Scan, Optimise, check if your phone is hacked, or inspect duplicates and battery."
+            }
         }
     }
 
@@ -555,8 +573,10 @@ fun SDPhoneCleanerApp() {
         if (res.resultCode == Activity.RESULT_OK) {
             val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: ""
             if (spoken.isNotBlank()) {
+                val reply = handleVoiceInput(spoken)
                 lastHeardText = spoken
-                speakAi(handleVoiceInput(spoken))
+                lastAiReply = reply
+                speakAi(reply)
             }
         }
     }
@@ -598,14 +618,16 @@ fun SDPhoneCleanerApp() {
                     micListeningNow = false
                     liveMicOn = false
                     val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-                    if (scores != null && scores.isNotEmpty() && scores[0] >= 0f && scores[0] < 0.52f) {
+                    if (scores != null && scores.isNotEmpty() && scores[0] >= 0f && scores[0] < 0.42f) {
                         return
                     }
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
-                    if (spoken.trim().length >= 2) {
-                        val reply = handleVoiceInput(spoken)
+                    val trimmed = spoken.trim()
+                    if (trimmed.length >= 3 && !trimmed.all { it.isDigit() }) {
+                        val reply = handleVoiceInput(trimmed)
                         if (reply.isNotBlank()) {
-                            lastHeardText = spoken
+                            lastHeardText = trimmed
+                            lastAiReply = reply
                             speakAi(reply)
                         }
                     }
@@ -873,7 +895,8 @@ fun SDPhoneCleanerApp() {
                     "All installed apps passed security check — zero sideloaded threats or suspicious hack risks found."
                 }
             }
-            lastHeardText = msg
+            lastHeardText = null
+            lastAiReply = msg
             speakAi(msg)
         }
     }
@@ -1020,10 +1043,10 @@ fun SDPhoneCleanerApp() {
             )
             Column(modifier = Modifier.padding(pad).fillMaxSize()) {
                 AiCopilotBanner(
-                    advice = if (micListeningNow) "🎙️ Listening in ${aiState.languageCode.uppercase()}... Speak now" else if (!lastHeardText.isNullOrBlank()) "\"$lastHeardText\" → $adviceText" else adviceText,
+                    advice = if (micListeningNow) "🎙️ Listening in ${aiState.languageCode.uppercase()}... Speak now" else if (!lastAiReply.isNullOrBlank()) (if (!lastHeardText.isNullOrBlank()) "\"$lastHeardText\" → $lastAiReply" else lastAiReply!!) else adviceText,
                     aiEnabled = aiState.aiEnabled,
                     liveMicOn = liveMicOn,
-                    onSpeak = { speakAi(adviceText) },
+                    onSpeak = { speakAi(lastAiReply ?: adviceText) },
                     onToggleMute = {
                         val nextOn = !aiState.aiEnabled
                         val updated = aiState.copy(aiEnabled = nextOn)

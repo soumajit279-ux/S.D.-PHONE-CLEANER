@@ -1,10 +1,10 @@
 {
-  "version": "4.3.7",
-  "version_code": 16,
-  "android_build": 24,
-  "android_version": "4.3.7",
-  "title": "S.D.PHONE CLEANER v4.3.7 — Fast Play Store-Safe Risk Scan, Real App Logos, 128 GB Tier & Smart Scan/Optimise Fix",
-  "notes": "Fixes slow Virus & Risk scan and removes false Play Store red alerts (e.g. Truecaller), renders real app icons across Apps & UPI Protector, shows full ROM tier (e.g. 128 GB), fixes Smart Scan/Optimise media query & permission handling, stops unsolicited AI fallback speech, and removes duplicate update banner.",
+  "version": "4.3.8",
+  "version_code": 17,
+  "android_build": 25,
+  "android_version": "4.3.8",
+  "title": "S.D.PHONE CLEANER v4.3.8 — Natural Gemini AI Voice, Safe Built-In Apps Scan & Fast Windows 11 Edition",
+  "notes": "Fixes AI Q&A replies ('what can you do' + honest outside-app bounds), removes digits when speaking your name (e.g. Soumajit279 -> Soumajit), tunes natural non-funny Male/Female voice pitches, removes false Unknown Source risk alerts on built-in OEM/system apps (Notes, etc.), speeds up Windows 11 Smart Scan (personal folders & fast JPEG dHash), fixes Windows Live Mic/Speech TTS fallback and 1-click auto-updater.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.7/SD_PHONE_CLEANER.apk"
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.8/SD_PHONE_CLEANER.apk"
 }

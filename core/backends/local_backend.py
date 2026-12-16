@@ -14,17 +14,25 @@ from core.models import BackendType, DeleteResult, DeviceTarget, FileItem
 
 SKIP_DIRS = {
     "$recycle.bin",
+    "$sysreset",
     "system volume information",
     "windows",
     "windows.old",
+    "windowsapps",
     "$windows.~bt",
     "$winreagent",
+    "config.msi",
     "recovery",
     "program files",
     "program files (x86)",
     "programdata",
     "appdata",
+    "android",
+    "scoop",
+    "miniconda3",
+    "anaconda3",
     "node_modules",
+    "site-packages",
     ".venv",
     "venv",
     ".gradle",
@@ -32,9 +40,15 @@ SKIP_DIRS = {
     ".cache",
     ".git",
     "__pycache__",
+    "__macosx",
     "msocache",
     "perflogs",
+    "dist",
+    "build",
+    "target",
 }
+
+PERSONAL_SUBFOLDERS = ("Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music")
 
 
 class LocalStorageBackend(StorageBackend):
@@ -49,11 +63,11 @@ class LocalStorageBackend(StorageBackend):
                 usage = psutil.disk_usage(home_dir)
                 targets.append(
                     DeviceTarget(
-                        id=f"local:{home_dir}",
+                        id=f"local_personal:{home_dir}",
                         name="My Personal Folders (Downloads, Photos, Videos)",
                         backend_type=BackendType.LOCAL,
                         root_path=home_dir,
-                        subtitle=f"Fast Safe Scan • {home_dir}",
+                        subtitle=f"Fast Smart Scan • {home_dir}",
                         total_bytes=usage.total,
                         free_bytes=usage.free,
                     )
@@ -141,8 +155,36 @@ class LocalStorageBackend(StorageBackend):
         if not os.path.exists(root):
             return [], [f"Path not found: {root}"]
 
-        stack = [root]
         scanned_count = 0
+        if target.id.startswith("local_personal:"):
+            sub_roots = [os.path.join(root, d) for d in PERSONAL_SUBFOLDERS if os.path.isdir(os.path.join(root, d))]
+            stack = sub_roots if sub_roots else [root]
+            # Include direct media/files in root without recursing into hidden/dev trees
+            if sub_roots:
+                try:
+                    with os.scandir(root) as top_entries:
+                        for entry in top_entries:
+                            if entry.is_file(follow_symlinks=False):
+                                st = entry.stat(follow_symlinks=False)
+                                cat, ext = classify_extension(entry.name)
+                                files.append(
+                                    FileItem(
+                                        path=entry.path,
+                                        name=entry.name,
+                                        size_bytes=st.st_size,
+                                        modified_ts=st.st_mtime,
+                                        category=cat,
+                                        extension=ext,
+                                        backend_type=BackendType.LOCAL,
+                                        preview_path=entry.path,
+                                        social_source=detect_social_source(entry.path),
+                                    )
+                                )
+                                scanned_count += 1
+                except (PermissionError, OSError):
+                    pass
+        else:
+            stack = [root]
 
         while stack:
             if cancel_check and cancel_check():

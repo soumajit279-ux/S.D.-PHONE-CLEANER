@@ -175,7 +175,7 @@ class CleanerEngine:
             for g_idx, grp in enumerate(size_candidates, start=1):
                 if cancel_check and cancel_check():
                     break
-                if isinstance(backend, LocalStorageBackend) and len(grp) > 2:
+                if isinstance(backend, LocalStorageBackend) and len(grp) >= 2:
                     by_partial: dict[str, list[FileItem]] = defaultdict(list)
                     for it in grp:
                         try:
@@ -234,8 +234,8 @@ class CleanerEngine:
             # Keep scan snappy on large Windows drives
             if not isinstance(backend, LocalStorageBackend) and len(photo_items) > 150:
                 photo_items = photo_items[:150]
-            elif len(photo_items) > 600:
-                photo_items = sorted(photo_items, key=lambda x: x.size_bytes, reverse=True)[:600]
+            elif len(photo_items) > 300:
+                photo_items = sorted(photo_items, key=lambda x: x.size_bytes, reverse=True)[:300]
 
             def _dhash_photo(p_item: FileItem) -> FileItem | None:
                 if cancel_check and cancel_check():
@@ -251,7 +251,7 @@ class CleanerEngine:
 
             if progress_cb and photo_items:
                 progress_cb(f"Scanning {len(photo_items)} photo(s) across cores...", 1, len(photo_items))
-            p_workers = 6 if isinstance(backend, LocalStorageBackend) else 2
+            p_workers = min(8, os.cpu_count() or 4) if isinstance(backend, LocalStorageBackend) else 2
             hashed_photos: list[FileItem] = []
             with ThreadPoolExecutor(max_workers=p_workers) as pool:
                 for res_p in pool.map(_dhash_photo, photo_items):

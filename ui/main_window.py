@@ -54,11 +54,11 @@ from core.updater import APP_VERSION, WinUpdateInfo, check_windows_update, downl
 from core.voice_assistant import (
     AIBrainMemory,
     WindowsVoiceGuide,
-    analyze_in_app_screen,
+    analyze_in_app_screen_pair,
     build_vip_voice_reply,
     build_voice_guidance_reply,
     listen_windows_voice_command,
-    time_of_day_greeting,
+    time_of_day_greeting_pair,
 )
 from core.web_portal import PortalServerThread, create_windows_zip_bytes, make_qr_png_bytes
 from ui.widgets import (
@@ -251,7 +251,7 @@ class VoiceListenWorker(QThread):
     heard = pyqtSignal(bool, str)
 
     def run(self) -> None:
-        ok, txt = listen_windows_voice_command(timeout_sec=5)
+        ok, txt = listen_windows_voice_command(timeout_sec=7)
         self.heard.emit(ok, txt)
 
 
@@ -285,10 +285,10 @@ class MainWindow(QMainWindow):
 
         self._build_ui(icon_path)
         self.refresh_devices()
-        greet = time_of_day_greeting(self.ai_memory)
+        greet, greet_en = time_of_day_greeting_pair(self.ai_memory)
         self.lbl_ai_advice.setText(f"🤖 {greet}")
         if auto_check_updates:
-            self.voice_guide.speak(greet)
+            self.voice_guide.speak(greet, english_fallback=greet_en)
             self.check_for_updates(silent=True)
 
     def _build_ui(self, icon_path: str | None) -> None:
@@ -1085,8 +1085,14 @@ class MainWindow(QMainWindow):
                 f"{msg}\n\nRestart S.D.PHONE CLEANER now to open the updated version?",
             )
             if ans == QMessageBox.StandardButton.Yes:
-                self.close()
-                os.execl(sys.executable, sys.executable, *sys.argv)
+                try:
+                    import subprocess
+
+                    subprocess.Popen([sys.executable, *sys.argv], cwd=str(app_root))
+                    self.close()
+                    QApplication.quit()
+                except Exception:
+                    os.execl(sys.executable, sys.executable, *sys.argv)
         else:
             QMessageBox.warning(self, "Update Failed", msg)
         self.lbl_status.setText(msg)
@@ -1166,19 +1172,23 @@ class MainWindow(QMainWindow):
 
     def _on_voice_command_heard(self, ok: bool, txt: str) -> None:
         if not ok:
+            if txt == "__TIMEOUT__" and self.btn_ai_listen.isChecked():
+                QTimer.singleShot(350, self.start_voice_command_listen)
+                return
             self.btn_ai_listen.setChecked(False)
             self.btn_ai_listen.setText("🎙️ Live Mic: OFF")
-            self.lbl_ai_advice.setText(f"🤖 {txt}")
+            if txt and txt != "__TIMEOUT__":
+                self.lbl_ai_advice.setText(f"🤖 {txt}")
             return
         self._handle_ai_user_query(txt)
         if self.btn_ai_listen.isChecked():
-            QTimer.singleShot(1800, self.start_voice_command_listen)
+            QTimer.singleShot(2600, self.start_voice_command_listen)
 
     def _refresh_ai_screen_advice(self, speak: bool = False) -> None:
-        advice = analyze_in_app_screen(self.stack.currentIndex(), self.current_scan, self.ai_memory)
+        advice, en_advice = analyze_in_app_screen_pair(self.stack.currentIndex(), self.current_scan, self.ai_memory)
         self.lbl_ai_advice.setText(f"🤖 AI Screen Advisor: {advice}")
         if speak:
-            self.voice_guide.speak(advice)
+            self.voice_guide.speak(advice, english_fallback=en_advice)
 
     def switch_page(self, idx: int) -> None:
         self.stack.setCurrentIndex(idx)

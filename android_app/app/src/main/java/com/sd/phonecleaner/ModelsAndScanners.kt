@@ -216,11 +216,26 @@ fun saveAiBrainState(context: Context, state: AiBrainState) {
 
 data class VoicePersonaOption(val id: String, val label: String, val pitch: Float, val rate: Float)
 
+fun cleanSpokenName(raw: String, email: String = ""): String {
+    val src = if (raw.isNotBlank()) raw else email.substringBefore('@')
+    val beforeAt = src.substringBefore('@')
+    val tokens = beforeAt
+        .replace(Regex("[0-9]+"), " ")
+        .replace(Regex("[_.-]+"), " ")
+        .trim()
+        .split(Regex("\\s+"))
+        .filter { it.isNotBlank() }
+    if (tokens.isEmpty()) return ""
+    return tokens.joinToString(" ") { t ->
+        t.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
+    }
+}
+
 val AI_VOICE_PERSONAS = listOf(
-    VoicePersonaOption("female_warm", "Ananya (Female • Warm)", 1.04f, 1.0f),
-    VoicePersonaOption("male_jarvis", "JARVIS Core (Male • Deep)", 0.74f, 0.96f),
-    VoicePersonaOption("female_crisp", "Nova AI (Female • Crisp)", 1.14f, 1.06f),
-    VoicePersonaOption("male_calm", "Aarav (Male • Calm)", 0.84f, 0.98f)
+    VoicePersonaOption("female_warm", "Ananya (Female • Natural)", 1.00f, 0.98f),
+    VoicePersonaOption("male_jarvis", "JARVIS Core (Male • Balanced)", 0.96f, 0.98f),
+    VoicePersonaOption("female_crisp", "Nova AI (Female • Clear)", 1.02f, 1.00f),
+    VoicePersonaOption("male_calm", "Aarav (Male • Steady)", 0.98f, 0.98f)
 )
 
 val AI_LANGUAGES = listOf(
@@ -616,12 +631,45 @@ suspend fun scanInstalledApps(
     val officialStores = setOf(
         "com.android.vending",
         "com.heytap.market",
+        "com.heytap.appplatform",
         "com.oppo.market",
         "com.coloros.appmarket",
+        "com.coloros.appstore",
+        "com.oplus.appdetail",
+        "com.oneplus.appstore",
         "com.xiaomi.market",
+        "com.xiaomi.mipicks",
+        "com.miui.packageinstaller",
         "com.sec.android.app.samsungapps",
         "com.vivo.appstore",
+        "com.huawei.appmarket",
         "com.amazon.venezia"
+    )
+    val oemBuiltinPrefixes = listOf(
+        "com.coloros.",
+        "com.oplus.",
+        "com.oppo.",
+        "com.heytap.",
+        "com.nearme.",
+        "com.realme.",
+        "com.oneplus.",
+        "com.miui.",
+        "com.xiaomi.",
+        "com.samsung.android.",
+        "com.google.android.",
+        "com.android."
+    )
+    val sysPartitionPrefixes = listOf(
+        "/system/",
+        "/vendor/",
+        "/product/",
+        "/system_ext/",
+        "/odm/",
+        "/my_product/",
+        "/my_heytap/",
+        "/my_stock/",
+        "/my_preload/",
+        "/apex/"
     )
 
     for (pkg in resolvedPkgs) {
@@ -633,7 +681,12 @@ suspend fun scanInstalledApps(
                 @Suppress("DEPRECATION")
                 pm.getApplicationInfo(pkg, 0)
             }
-            val isSys = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val srcDir = appInfo.sourceDir.orEmpty()
+            val hasSysFlag = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+            val inSysPartition = sysPartitionPrefixes.any { srcDir.startsWith(it) }
+            val isOemPkg = oemBuiltinPrefixes.any { pkg.startsWith(it) }
+            val isSys = hasSysFlag || inSysPartition || isOemPkg
             val label = pm.getApplicationLabel(appInfo)?.toString() ?: pkg
 
             val installerPkg = if (isSys && !includeSystemDetails) {
@@ -656,7 +709,7 @@ suspend fun scanInstalledApps(
                 installerPkg == "com.android.vending" -> "Play Store"
                 installerPkg in officialStores -> "Official Store"
                 installerPkg.isNullOrBlank() -> "Sideloaded / Unknown"
-                else -> installerPkg
+                else -> "Official / $installerPkg"
             }
 
             var sizeBytes = try {
