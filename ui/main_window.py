@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Callable
 import psutil
@@ -254,13 +255,19 @@ class UpdateCheckWorker(QThread):
 class VoiceListenWorker(QThread):
     heard = pyqtSignal(bool, str)
 
-    def __init__(self, language: str = "en", device_index: int = -1) -> None:
+    def __init__(self, language: str = "en", device_index: int = -1, cancel_event=None) -> None:
         super().__init__()
         self.language = language
         self.device_index = device_index
+        self.cancel_event = cancel_event
 
     def run(self) -> None:
-        ok, txt = listen_windows_voice_command(timeout_sec=6, language=self.language, device_index=self.device_index)
+        ok, txt = listen_windows_voice_command(
+            timeout_sec=9,
+            language=self.language,
+            device_index=self.device_index,
+            cancel_event=self.cancel_event,
+        )
         self.heard.emit(ok, txt)
 
 
@@ -268,11 +275,15 @@ class MainWindow(QMainWindow):
     """Main window for S.D.PHONE CLEANER."""
 
     voice_query_from_portal = pyqtSignal(str)
+    voice_speech_finished = pyqtSignal()
+    voice_barge_in_detected = pyqtSignal()
 
     def __init__(self, engine: CleanerEngine | None = None, icon_path: str | None = None, auto_check_updates: bool = True) -> None:
         super().__init__()
         self.engine = engine or CleanerEngine()
         self.voice_query_from_portal.connect(self._handle_ai_user_query)
+        self.voice_speech_finished.connect(self._on_voice_speech_finished)
+        self.voice_barge_in_detected.connect(self._on_voice_barge_in)
         self.portal = PortalServerThread(on_voice_query=lambda t: self.voice_query_from_portal.emit(t))
         self.targets: list[DeviceTarget] = []
         self.current_scan: ScanResult | None = None
@@ -281,7 +292,15 @@ class MainWindow(QMainWindow):
         self.update_worker: UpdateCheckWorker | None = None
         self.pending_update: WinUpdateInfo | None = None
         self.ai_memory = AIBrainMemory.load()
-        self.voice_guide = WindowsVoiceGuide(enabled=auto_check_updates and self.ai_memory.ai_enabled, memory=self.ai_memory)
+        self.listen_cancel_event = threading.Event()
+        self.voice_guide = WindowsVoiceGuide(
+            enabled=auto_check_updates and self.ai_memory.ai_enabled,
+            memory=self.ai_memory,
+            on_speech_done=lambda: self.voice_speech_finished.emit(),
+            on_barge_in=lambda: self.voice_barge_in_detected.emit(),
+            should_watch_barge_in=lambda: hasattr(self, "btn_ai_listen") and self.btn_ai_listen.isChecked(),
+            mic_device_provider=lambda: getattr(self.ai_memory, "mic_device_index", -1),
+        )
 
         self.active_category_filter: FileCategory | None = None
         self.active_social_filter: str | None = None
@@ -297,8 +316,10 @@ class MainWindow(QMainWindow):
 
         self._build_ui(icon_path)
         self.refresh_devices()
-        greet, _greet_en = time_of_day_greeting_pair(self.ai_memory)
+        greet, greet_en = time_of_day_greeting_pair(self.ai_memory)
         self.lbl_ai_advice.setText(f"🤖 {greet}")
+        if auto_check_updates and self.voice_guide.enabled:
+            QTimer.singleShot(350, lambda g=greet, ge=greet_en: self.voice_guide.speak(g, english_fallback=ge))
         if auto_check_updates:
             self.check_for_updates(silent=True)
 
@@ -1220,6 +1241,16 @@ class MainWindow(QMainWindow):
     def speak_current_screen_advice(self) -> None:
         self._refresh_ai_screen_advice(speak=True)
 
+    def _set_mic_button_visual(self, active: bool) -> None:
+        if active:
+            self.btn_ai_listen.setText("🎙️ Mic: ON")
+            self.btn_ai_listen.setStyleSheet(
+                "background-color: #DC2626; color: #FFFFFF; padding: 4px 10px; border-radius: 8px; font-weight: 800; font-size: 12px;"
+            )
+        else:
+            self.btn_ai_listen.setText("🎙️ Mic: OFF")
+            self.btn_ai_listen.setStyleSheet("padding: 4px 10px; border-radius: 8px; font-weight: 700; font-size: 12px;")
+
     def toggle_ai_mute(self) -> None:
         next_on = not self.voice_guide.enabled
         self.voice_guide.set_enabled(next_on)
@@ -1228,28 +1259,51 @@ class MainWindow(QMainWindow):
             self.lbl_ai_advice.setText("🔊 AI Voice unmuted.")
             self.speak_current_screen_advice()
         else:
+            self.listen_cancel_event.set()
             if self.btn_ai_listen.isChecked():
                 self.btn_ai_listen.setChecked(False)
-                self.btn_ai_listen.setText("🎙️ Mic: OFF")
+                self._set_mic_button_visual(False)
             self.lbl_ai_advice.setText("🔇 AI Voice muted — click Unmute anytime.")
 
     def toggle_voice_command_listen(self) -> None:
         if self.btn_ai_listen.isChecked():
-            self.btn_ai_listen.setText("🎙️ Mic: ON")
+            self.listen_cancel_event.clear()
+            self._set_mic_button_visual(True)
             self.start_voice_command_listen()
         else:
-            self.btn_ai_listen.setText("🎙️ Mic: OFF")
+            self.listen_cancel_event.set()
+            self.voice_guide.stop()
+            self._set_mic_button_visual(False)
             self.lbl_ai_advice.setText("🤖 Mic stopped.")
 
+    def _maybe_auto_relisten(self) -> None:
+        if not self.btn_ai_listen.isChecked():
+            return
+        if getattr(self.voice_guide, "is_speaking", False):
+            return
+        self.start_voice_command_listen()
+
+    def _on_voice_speech_finished(self) -> None:
+        if self.btn_ai_listen.isChecked():
+            QTimer.singleShot(260, self._maybe_auto_relisten)
+
+    def _on_voice_barge_in(self) -> None:
+        if self.btn_ai_listen.isChecked():
+            QTimer.singleShot(100, self._maybe_auto_relisten)
+
     def start_voice_command_listen(self) -> None:
+        if not self.btn_ai_listen.isChecked():
+            return
         if getattr(self, "listen_worker", None) and self.listen_worker.isRunning():
             return
         # Always stop any playing AI voice first so laptop mic never picks up its own speaker!
         self.voice_guide.stop()
-        self.lbl_ai_advice.setText(f"🎙️ Listening ({self.ai_memory.language.upper()})... Speak clearly now.")
+        self.listen_cancel_event.clear()
+        self.lbl_ai_advice.setText(f"🎙️ Always-On Listening ({self.ai_memory.language.upper()})... Speak naturally (click Mic to stop).")
         self.listen_worker = VoiceListenWorker(
             language=self.ai_memory.language,
             device_index=getattr(self.ai_memory, "mic_device_index", -1),
+            cancel_event=self.listen_cancel_event,
         )
         self.listen_worker.heard.connect(self._on_voice_command_heard)
         self.listen_worker.start()
@@ -1301,30 +1355,27 @@ class MainWindow(QMainWindow):
 
     def _on_voice_command_heard(self, ok: bool, txt: str) -> None:
         try:
+            if not self.btn_ai_listen.isChecked() or txt == "__CANCELLED__":
+                self._set_mic_button_visual(False)
+                return
             if not ok:
-                if txt == "__OPEN_WEB_VOICE__":
-                    self.btn_ai_listen.setChecked(False)
-                    self.btn_ai_listen.setText("🎙️ Mic: OFF")
-                    self.portal.start()
-                    bcp = BCP47_LOCALE.get(self.ai_memory.language, "bn-IN")
-                    url = f"http://127.0.0.1:{self.portal.port}/voice?lang={bcp}"
-                    QDesktopServices.openUrl(QUrl(url))
-                    self.lbl_ai_advice.setText(f"🎙️ Voice Mic ({bcp}) opened in browser — speak naturally!")
-                    return
-                if txt == "__TIMEOUT__" and self.btn_ai_listen.isChecked():
-                    QTimer.singleShot(450, self.start_voice_command_listen)
+                if txt in ("__TIMEOUT__", "__RETRY__"):
+                    if txt == "__RETRY__":
+                        self.lbl_ai_advice.setText("🎙️ শুনতে পাইনি বা পরিষ্কার আসেনি—আবার বলুন (মাইক চালু আছে)।")
+                    QTimer.singleShot(250, self._maybe_auto_relisten)
                     return
                 self.btn_ai_listen.setChecked(False)
-                self.btn_ai_listen.setText("🎙️ Mic: OFF")
-                if txt and txt != "__TIMEOUT__":
+                self._set_mic_button_visual(False)
+                if txt:
                     self.lbl_ai_advice.setText(f"🤖 {txt}")
                 return
-            self.btn_ai_listen.setChecked(False)
-            self.btn_ai_listen.setText("🎙️ Mic: OFF")
+            # Stay Always-On (checked = True); AI voice_speech_finished signal restarts listening automatically!
             self._handle_ai_user_query(txt)
+            if not self.voice_guide.enabled and self.btn_ai_listen.isChecked():
+                QTimer.singleShot(350, self._maybe_auto_relisten)
         except Exception as exc:
             self.btn_ai_listen.setChecked(False)
-            self.btn_ai_listen.setText("🎙️ Mic: OFF")
+            self._set_mic_button_visual(False)
             self.lbl_ai_advice.setText(f"🤖 Voice note: {str(exc)[:100]}")
 
     def _refresh_ai_screen_advice(self, speak: bool = False) -> None:

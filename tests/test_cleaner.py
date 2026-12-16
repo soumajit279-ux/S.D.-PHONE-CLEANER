@@ -71,8 +71,8 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.3.14"), _parse_semver("4.3.13"))
-        self.assertEqual(APP_VERSION, "4.3.14")
+        self.assertGreater(_parse_semver("4.3.15"), _parse_semver("4.3.14"))
+        self.assertEqual(APP_VERSION, "4.3.15")
         self.assertEqual(clean_spoken_name("Soumajit279"), "Soumajit")
         self.assertEqual(clean_spoken_name("", "soumajit279@gmail.com"), "Soumajit")
         mem = AIBrainMemory(user_name="Soumajit279", language="bn", total_freed_lifetime=2048)
@@ -153,6 +153,14 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertTrue(hasattr(win, "btn_fullscreen_photo"))
         self.assertTrue(hasattr(win, "open_upi_protector_dialog"))
         self.assertTrue(hasattr(win, "open_backup_vault_dialog"))
+        # Verify Windows Always-On Mic never turns itself off after an answer or transient retry
+        win.btn_ai_listen.setChecked(True)
+        win._on_voice_command_heard(True, "জয় শ্রীরাম")
+        self.assertTrue(win.btn_ai_listen.isChecked())
+        self.assertIn("জয় শ্রীরাম", win.lbl_ai_advice.text())
+        win._on_voice_command_heard(False, "__RETRY__")
+        self.assertTrue(win.btn_ai_listen.isChecked())
+        win.btn_ai_listen.setChecked(False)
         win.close()
 
     def test_recent_deleted_backup_and_restore(self) -> None:

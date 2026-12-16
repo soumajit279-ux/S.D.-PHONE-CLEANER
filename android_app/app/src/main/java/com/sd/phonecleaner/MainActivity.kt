@@ -705,6 +705,7 @@ fun SDPhoneCleanerApp() {
 
     var lastHeardText by remember { mutableStateOf<String?>(null) }
     var lastAiReply by remember { mutableStateOf<String?>(null) }
+    var launchGreetingSpoken by remember { mutableStateOf(false) }
     var requestSmartScanTick by remember { mutableStateOf(0) }
     var requestOptimiseTick by remember { mutableStateOf(0) }
     var requestHackScanTick by remember { mutableStateOf(0) }
@@ -1207,8 +1208,19 @@ fun SDPhoneCleanerApp() {
     }
 
     LaunchedEffect(aiState.languageCode, aiState.signedIn) {
-        if (aiState.signedIn && lastAiReply.isNullOrBlank()) {
+        if (aiState.signedIn) {
             lastAiReply = timeGreeting(aiState)
+        }
+    }
+
+    LaunchedEffect(ttsReady, aiState.signedIn) {
+        if (ttsReady && aiState.signedIn && !launchGreetingSpoken) {
+            launchGreetingSpoken = true
+            val gr = timeGreeting(aiState)
+            lastAiReply = gr
+            if (aiState.aiEnabled) {
+                speakAi(gr)
+            }
         }
     }
 
