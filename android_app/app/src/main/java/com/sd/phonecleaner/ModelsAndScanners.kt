@@ -255,10 +255,10 @@ fun normalizeTtsPronunciation(text: String, langCode: String): String {
 }
 
 val AI_VOICE_PERSONAS = listOf(
-    VoicePersonaOption("female_warm", "Ananya (Female • Natural)", 1.00f, 0.98f),
-    VoicePersonaOption("male_jarvis", "JARVIS Core (Male • Balanced)", 0.96f, 0.98f),
-    VoicePersonaOption("female_crisp", "Nova AI (Female • Clear)", 1.02f, 1.00f),
-    VoicePersonaOption("male_calm", "Aarav (Male • Steady)", 0.98f, 0.98f)
+    VoicePersonaOption("female_warm", "Ananya (Female • Natural)", 1.00f, 1.10f),
+    VoicePersonaOption("male_jarvis", "JARVIS Core (Male • Balanced)", 0.96f, 1.10f),
+    VoicePersonaOption("female_crisp", "Nova AI (Female • Clear)", 1.02f, 1.12f),
+    VoicePersonaOption("male_calm", "Aarav (Male • Steady)", 0.98f, 1.08f)
 )
 
 val AI_LANGUAGES = listOf(

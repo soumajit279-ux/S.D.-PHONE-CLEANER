@@ -304,6 +304,7 @@ fun SDPhoneCleanerApp() {
     var aiSpeakingNow by remember { mutableStateOf(false) }
     val bargeInRunning = remember { AtomicBoolean(false) }
     val startListeningRef = remember { arrayOfNulls<() -> Unit>(1) }
+    val cancelSpeechRef = remember { arrayOfNulls<() -> Unit>(1) }
     var activeBargeInRecord by remember { mutableStateOf<AudioRecord?>(null) }
     var activeBargeInAec by remember { mutableStateOf<AcousticEchoCanceler?>(null) }
     var activeRelistenRunnable by remember { mutableStateOf<Runnable?>(null) }
@@ -484,6 +485,7 @@ fun SDPhoneCleanerApp() {
         }
         try {
             cancelScheduledRelisten()
+            cancelSpeechRef[0]?.invoke()
             val loc = when (stateOverride.languageCode) {
                 "bn" -> Locale("bn", "IN")
                 "hi" -> Locale("hi", "IN")
@@ -537,11 +539,11 @@ fun SDPhoneCleanerApp() {
         return when (st.languageCode) {
             "bn" -> {
                 val g = mapOf("morning" to "শুভ সকাল", "afternoon" to "শুভ দুপুর", "evening" to "শুভ সন্ধ্যা", "night" to "শুভ রাত্রি")[slot]!!
-                "$g$who! বলুন, ফটো, স্ক্যান বা হ্যাক চেক কী করব?"
+                "$g$who! বলুন, কীভাবে সাহায্য করতে পারি?"
             }
             "hi" -> {
                 val g = mapOf("morning" to "सुप्रभात", "afternoon" to "शुभ दोपहर", "evening" to "शुभ संध्या", "night" to "शुभ रात्रि")[slot]!!
-                "$g$who! बताइए क्या चेक करना है?"
+                "$g$who! बताइए कैसे मदद कर सकता हूँ?"
             }
             "ta" -> "வணக்கம்$who! S.D. PHONE CLEANER தயார்."
             "te" -> "నమస్కారం$who! S.D. PHONE CLEANER సిద్ధంగా ఉంది."
@@ -555,7 +557,7 @@ fun SDPhoneCleanerApp() {
             "de" -> "Hallo$who! S.D. Phone Cleaner ist bereit."
             else -> {
                 val g = mapOf("morning" to "Good morning", "afternoon" to "Good afternoon", "evening" to "Good evening", "night" to "Good night")[slot]!!
-                "$g$who! Ask me to Smart Scan, Hack Check, or inspect Duplicates."
+                "$g$who! How can I help you today?"
             }
         }
     }
@@ -578,7 +580,137 @@ fun SDPhoneCleanerApp() {
     var requestSmartScanTick by remember { mutableStateOf(0) }
     var requestOptimiseTick by remember { mutableStateOf(0) }
     var requestHackScanTick by remember { mutableStateOf(0) }
+    var requestAppsReportTick by remember { mutableStateOf(0) }
+    var speakSpaceSummaryAfterScan by remember { mutableStateOf(false) }
+    var speakCategoryAfterScan by remember { mutableStateOf<String?>(null) }
+    var cachedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var micConsecutiveErrors by remember { mutableStateOf(0) }
+
+    fun describeMediaSource(item: PhoneItem, langCode: String): String {
+        val p = item.relPath.lowercase()
+        val n = item.name.lowercase()
+        val s = item.socialSource
+        return when {
+            s.isNotBlank() -> if (langCode == "bn") "$s থেকে পাওয়া" else "from $s"
+            "screenrecord" in p || "screen_record" in n || "recorder" in n -> if (langCode == "bn") "স্ক্রিন রেকর্ডিং" else "screen recording"
+            "screenshot" in p || "screenshot" in n -> if (langCode == "bn") "স্ক্রিনশট" else "screenshot"
+            "call" in p || "call" in n -> if (langCode == "bn") "কল রেকর্ডিং" else "call recording"
+            "camera" in p || "dcim" in p -> if (langCode == "bn") "ক্যামেরায় রেকর্ড বা তোলা" else "camera capture"
+            "download" in p -> if (langCode == "bn") "ডাউনলোড ফোল্ডার" else "Downloads folder"
+            "music" in p || "song" in n -> if (langCode == "bn") "মিউজিক ও গান" else "Music folder"
+            "record" in p || "voice" in n -> if (langCode == "bn") "ভয়েস রেকর্ডিং" else "voice recording"
+            item.relPath.isNotBlank() -> item.relPath.trimEnd('/').substringAfterLast('/', item.relPath)
+            else -> if (langCode == "bn") "ফোন স্টোরেজ" else "phone storage"
+        }
+    }
+
+    fun buildCategoryDetailReply(cat: String, items: List<PhoneItem>, langCode: String): String {
+        val filtered = items.filter { it.category == cat }.sortedByDescending { it.sizeBytes }
+        val totalSz = formatBytes(filtered.sumOf { it.sizeBytes })
+        val bnCat = when (cat) {
+            "Videos" -> "ভিডিও"
+            "Audio" -> "অডিও"
+            "Photos" -> "ফটো"
+            "APKs" -> "APK ফাইল"
+            else -> "ফাইল"
+        }
+        if (filtered.isEmpty()) {
+            return if (langCode == "bn") "আপনার ফোনে এখন কোনো $bnCat পাওয়া যায়নি।"
+            else "No $cat files were found in scanned storage."
+        }
+        val top1 = filtered[0]
+        val top2 = filtered.getOrNull(1)
+        val topNames = filtered.take(3).joinToString(", ") { "${it.name} (${formatBytes(it.sizeBytes)})" }
+        val src1 = describeMediaSource(top1, langCode)
+        val src2 = if (top2 != null) describeMediaSource(top2, langCode) else ""
+        val waCnt = filtered.count { it.socialSource == "WhatsApp" }
+        val camCnt = filtered.count { "camera" in it.relPath.lowercase() || "dcim" in it.relPath.lowercase() }
+        return if (langCode == "bn") {
+            when (cat) {
+                "Audio" -> "মোট ${filtered.size}টি অডিও রয়েছে ($totalSz)। সবচেয়ে বেশি জায়গা নিয়েছে ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।${if (top2 != null) " এর পর আছে ${top2.name} (${formatBytes(top2.sizeBytes)}, $src2)।" else ""} অডিওগুলো: $topNames।"
+                "Videos" -> "মোট ${filtered.size}টি ভিডিও রয়েছে ($totalSz)। সবচেয়ে বেশি জায়গা খাচ্ছে ${top1.name} (${formatBytes(top1.sizeBytes)}), যেটি $src1।${if (top2 != null) " দ্বিতীয় বড় ভিডিও ${top2.name} (${formatBytes(top2.sizeBytes)}, $src2)।" else ""}"
+                "Photos" -> "মোট ${filtered.size}টি ফটো রয়েছে ($totalSz), যার মধ্যে ক্যামেরা $camCntটি ও WhatsApp $waCntটি। সবচেয়ে বড় ছবি হলো ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।"
+                "APKs" -> "মোট ${filtered.size}টি APK ইনস্টলার ফাইল রয়েছে ($totalSz)—যেমন $topNames। প্রয়োজন না হলে পুরনো APK মুছে জায়গা খালি করতে পারেন।"
+                else -> "মোট ${filtered.size}টি $bnCat পাওয়া গেছে ($totalSz)। সবচেয়ে বড় ফাইল ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।"
+            }
+        } else {
+            when (cat) {
+                "Audio" -> "You have ${filtered.size} audio file(s) ($totalSz). Largest is ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1). Top files: $topNames."
+                "Videos" -> "You have ${filtered.size} video(s) ($totalSz). Largest is ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)."
+                "Photos" -> "You have ${filtered.size} photo(s) ($totalSz; Camera: $camCnt, WhatsApp: $waCnt). Largest is ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)."
+                "APKs" -> "Found ${filtered.size} APK installer(s) totaling $totalSz: $topNames."
+                else -> "Found ${filtered.size} $cat file(s) ($totalSz). Largest: ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)."
+            }
+        }
+    }
+
+    fun buildAppsSummaryReply(apps: List<InstalledAppInfo>, langCode: String): String {
+        val userApps = apps.filter { !it.isSystem }.sortedByDescending { it.approxSizeBytes }
+        val sysCount = apps.count { it.isSystem }
+        val topNames = userApps.take(4).joinToString(", ") { it.appName }
+        val biggest = userApps.firstOrNull()
+        val bigStr = if (biggest != null && biggest.approxSizeBytes > 0L) {
+            if (langCode == "bn") " সবচেয়ে বড় অ্যাপ হলো ${biggest.appName} (${formatBytes(biggest.approxSizeBytes)})।"
+            else " Largest app is ${biggest.appName} (${formatBytes(biggest.approxSizeBytes)})."
+        } else ""
+        return if (langCode == "bn") {
+            "আপনার ফোনে মোট ${userApps.size}টি ইউজার অ্যাপ এবং ${sysCount}টি সিস্টেম অ্যাপ রয়েছে—যেমন $topNames।$bigStr অ্যাপ তালিকা খুলে দিয়েছি।"
+        } else {
+            "You have ${userApps.size} user apps and ${sysCount} system apps installed, including $topNames.$bigStr Opening App Manager."
+        }
+    }
+
+    fun buildSpaceBreakdownReply(
+        items: List<PhoneItem>,
+        dups: List<DuplicateGroup>,
+        space: DeviceSpaceInfo,
+        langCode: String
+    ): String {
+        val used = formatBytes(space.usedBytes)
+        val free = formatBytes(space.freeBytes)
+        val vidB = items.filter { it.category == "Videos" }.sumOf { it.sizeBytes }
+        val phoB = items.filter { it.category == "Photos" }.sumOf { it.sizeBytes }
+        val apkB = items.filter { it.category == "APKs" }.sumOf { it.sizeBytes }
+        val audB = items.filter { it.category == "Audio" }.sumOf { it.sizeBytes }
+        val docB = items.filter { it.category !in listOf("Photos", "Videos", "APKs", "Audio") }.sumOf { it.sizeBytes }
+        val labelsBn = listOf(
+            "ভিডিও" to vidB,
+            "ফটো" to phoB,
+            "বড় ফাইল ও ডকুমেন্ট" to docB,
+            "APK ফাইল" to apkB,
+            "অডিও" to audB
+        ).filter { it.second > 0L }.sortedByDescending { it.second }
+        val labelsEn = listOf(
+            "Videos" to vidB,
+            "Photos" to phoB,
+            "Documents and large files" to docB,
+            "APK files" to apkB,
+            "Audio" to audB
+        ).filter { it.second > 0L }.sortedByDescending { it.second }
+        val scannedTotal = items.sumOf { it.sizeBytes }
+        val otherSys = (space.usedBytes - scannedTotal).coerceAtLeast(0L)
+        val dupRec = dups.sumOf { it.reclaimableBytes }
+        val topItem = items.maxByOrNull { it.sizeBytes }
+        if (langCode == "bn") {
+            if (labelsBn.isEmpty()) {
+                return "আপনার ফোনে মোট $used জায়গা ব্যবহৃত হচ্ছে ও $free ফাঁকা রয়েছে। বড় অ্যাপ, সিস্টেম ফাইল বা WhatsApp ফোল্ডারগুলো দেখলে সহজে খালি করা যাবে।"
+            }
+            val top1 = labelsBn[0]
+            val sec = if (labelsBn.size > 1) " এবং ${labelsBn[1].first} (${formatBytes(labelsBn[1].second)})" else ""
+            val bigF = if (topItem != null) " সবচেয়ে বড় ফাইল হলো ${topItem.name} (${formatBytes(topItem.sizeBytes)})।" else ""
+            val dupNote = if (dupRec > 0L) " ডুপ্লিকেট মুছলে ${formatBytes(dupRec)} খালি হবে।" else ""
+            val appNote = if (otherSys > 500_000_000L) " এছাড়া ইনস্টল করা অ্যাপ ও সিস্টেমে প্রায় ${formatBytes(otherSys)} রয়েছে।" else ""
+            return "আপনার ফোনে মোট $used জায়গা ভর্তি। ফাইলের মধ্যে সবচেয়ে বেশি জায়গা নিয়েছে ${top1.first} (${formatBytes(top1.second)})$sec।$bigF$appNote$dupNote এখন $free ফাঁকা আছে।"
+        }
+        if (labelsEn.isEmpty()) {
+            return "Your phone is currently using $used with $free free. Installed apps and system storage are using most of it right now."
+        }
+        val top1 = labelsEn[0]
+        val sec = if (labelsEn.size > 1) " and ${labelsEn[1].first} (${formatBytes(labelsEn[1].second)})" else ""
+        val bigF = if (topItem != null) " Your biggest file is ${topItem.name} (${formatBytes(topItem.sizeBytes)})." else ""
+        val dupNote = if (dupRec > 0L) " Duplicates can free ${formatBytes(dupRec)}." else ""
+        return "You're using $used total with $free free. Most media space is taken by ${top1.first} (${formatBytes(top1.second)})$sec.$bigF$dupNote"
+    }
 
     val speechRecognizer = remember {
         try {
@@ -586,6 +718,10 @@ fun SDPhoneCleanerApp() {
         } catch (_: Exception) {
             null
         }
+    }
+    cancelSpeechRef[0] = {
+        micListeningNow = false
+        try { speechRecognizer?.cancel() } catch (_: Exception) {}
     }
 
     fun handleVoiceInput(spokenRaw: String): String {
@@ -643,19 +779,81 @@ fun SDPhoneCleanerApp() {
                 "حسناً، سأتحدث بالعربية الآن. ماذا تريد أن أفحص؟"
             }
             "what can you do" in spoken || "who are you" in spoken || "capabilities" in spoken || "help" in spoken || "feature" in spoken ||
-                "কী করতে পারো" in spoken || "কি করতে পারো" in spoken || "কী পারো" in spoken || "কি পারো" in spoken || "কি কি" in spoken || "কী কী" in spoken || "তুমি কে" in spoken || "সাহায্য" in spoken ||
+                "কী করতে পারো" in spoken || "কি করতে পারো" in spoken || "কী পারো" in spoken || "কি পারো" in spoken || "কি কি কাজ" in spoken || "কী কী কাজ" in spoken || "কি কি পারো" in spoken || "কী কী পারো" in spoken || "তুমি কে" in spoken || "তোমার নাম" in spoken || "সাহায্য" in spoken ||
                 "ki korte paro" in spoken || "ki paro" in spoken -> {
                 when (lang) {
-                    "bn" -> "আমি এসডি ফোন ক্লিনার অ্যাপের ভেতর আপনার সব কাজ করে দিতে পারি—স্মার্ট স্ক্যান, সিস্টেম অপ্টিমাইজ, ফোন হ্যাক চেক, ডুপ্লিকেট ফটো ও ফাইল খোঁজা, ব্যাটারি mAh ও UPI প্রোটেক্টর দেখা। তবে অ্যাপের বাইরের কাজের অ্যাক্সেস আমার নেই।"
-                    "hi" -> "मैं एसडी फ़ोन क्लीनर ऐप के अंदर के सभी काम कर सकता हूँ—स्मार्ट स्कैन, सिस्टम ऑप्टिमाइज़, फ़ोन हैक चेक, डुप्लीकेट फ़ोटो व फ़ाइलें खोजना, बैटरी mAh और UPI प्रोटेक्टर। ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है।"
-                    else -> "I can handle everything inside SD Phone Cleaner — Smart Scan, RAM Optimise, Phone Hack Check, Duplicate Photos & Files, Battery mAh, and UPI Protector. I don't have access outside this app."
+                    "bn" -> "আমি আপনার ফোনের অ্যাসিস্ট্যান্ট, এসডি ফোন ক্লিনার। ফোনে কী বেশি জায়গা খাচ্ছে তা দেখা, স্মার্ট স্ক্যান, হ্যাক চেক, ডুপ্লিকেট ফটো, ব্যাটারি আর অপ্টিমাইজেশন সবই এখনি করে দিতে পারি।"
+                    "hi" -> "मैं आपका असिस्टेंट एसडी फ़ोन क्लीनर हूँ। स्मार्ट स्कैन, फ़ोन हैक चेक, डुप्लीकेट फ़ोटो, बैटरी और स्टोरेज में तुरंत मदद कर सकता हूँ।"
+                    else -> "I'm SD Phone Cleaner, your assistant. Ask me what's taking up space, run a Smart Scan, check duplicates, check battery, or run a hack scan."
                 }
+            }
+            "জয় শ্রীরাম" in spoken || "জয় শ্রীরাম" in spoken || "জয় শ্রী রাম" in spoken || "জয় শ্রী রাম" in spoken || "শ্রীরাম" in spoken ||
+                "jai shri ram" in spoken || "jai shree ram" in spoken || "jay shri ram" in spoken || "jay shree ram" in spoken || "जय श्री राम" in spoken -> {
+                if (lang == "hi") "जय श्री राम! बताइए कैसे मदद कर सकता हूँ?"
+                else if (lang == "bn") "জয় শ্রীরাম! ভালো আছেন তো? বলুন কীভাবে সাহায্য করতে পারি?"
+                else "Jai Shri Ram! Tell me how I can help you today."
+            }
+            "রাম রাম" in spoken || "ram ram" in spoken || "राम राम" in spoken -> {
+                if (lang == "bn") "রাম রাম! বলুন, ফোনে কী দেখে দেব?" else "Ram Ram! What can I check for you?"
+            }
+            "আসসালামু আলাইকুম" in spoken || "আসসালামু" in spoken || "আসসালাম" in spoken || "ওয়ালাইকুম" in spoken || "ওয়ালাইকুম" in spoken ||
+                "assalam" in spoken || "salam" in spoken || "सलाम" in spoken -> {
+                if (lang == "bn") "ওয়ালাইকুম আসসালাম! কেমন আছেন? বলুন কী সাহায্য করতে পারি?"
+                else "Wa alaikum assalam! How are you? Tell me how I can help."
+            }
+            "আল্লাহু আকবার" in spoken || "আলহামদুলিল্লাহ" in spoken || "মাশাআল্লাহ" in spoken || "ইনশাআল্লাহ" in spoken ||
+                "সুবহানাল্লাহ" in spoken || "খোদা হাফেজ" in spoken || "allahu akbar" in spoken || "alhamdulillah" in spoken ||
+                "mashallah" in spoken || "inshallah" in spoken || "subhanallah" in spoken -> {
+                if ("হাফেজ" in spoken) {
+                    "খোদা হাফেজ! আবার প্রয়োজন হলে অবশ্যই বলবেন।"
+                } else if (lang == "bn") {
+                    "আল্লাহু আকবার, খুব ভালো! বলুন ফোনে কী সাহায্য করতে পারি?"
+                } else {
+                    "Alhamdulillah! How can I help you today?"
+                }
+            }
+            "হরে কৃষ্ণ" in spoken || "রাধে রাধে" in spoken || "হর হর মহাদেব" in spoken || "জয় মা" in spoken || "জয় মা" in spoken ||
+                "জয় গুরু" in spoken || "হরে রাম" in spoken || "hare krishna" in spoken || "radhe radhe" in spoken || "har har mahadev" in spoken -> {
+                when {
+                    "রাধে" in spoken || "radhe" in spoken -> "রাধে রাধে! বলুন কীভাবে সাহায্য করতে পারি?"
+                    "মহাদেব" in spoken || "mahadev" in spoken -> "হর হর মহাদেব! বলুন ফোনে কী দেখে দেব?"
+                    else -> "হরে কৃষ্ণ! ভালো আছেন তো? বলুন কী সাহায্য করতে পারি?"
+                }
+            }
+            "নমস্কার" in spoken || "নমস্তে" in spoken || "প্রণাম" in spoken || "আদাব" in spoken || "সত শ্রী অকাল" in spoken ||
+                "namaste" in spoken || "nomoshkar" in spoken || "pranam" in spoken || "adab" in spoken || "sat sri akal" in spoken || "नमस्ते" in spoken -> {
+                if (lang == "hi") "नमस्ते! बताइए, कैसे मदद करूँ?"
+                else if (lang == "bn") "নমস্কার! বলুন, কীভাবে সাহায্য করতে পারি?"
+                else "Namaste! How can I help you today?"
+            }
+            "ধন্যবাদ" in spoken || "থ্যাংক" in spoken || "শুকরিয়া" in spoken || "জাজাকাল্লাহ" in spoken || "দারুণ" in spoken ||
+                "সুপার" in spoken || "খুব ভালো" in spoken || "thank" in spoken || "thanks" in spoken || "awesome" in spoken -> {
+                if (lang == "bn") "অসংখ্য ধন্যবাদ! যেকোনো প্রয়োজনে ডাকবেন, আমি পাশে আছি।"
+                else "You're very welcome! Let me know anytime you need help."
+            }
+            "ভালো থেকো" in spoken || "টাটা" in spoken || "বাই" in spoken || "আসি" in spoken || "চলি" in spoken || "bye" in spoken ||
+                "good night" in spoken || "শুভ রাত্রি" in spoken -> {
+                if (lang == "bn") "ভালো থাকবেন! আবার দরকার হলে নিশ্চিন্তে বলবেন।"
+                else "Take care! Call me anytime you need."
+            }
+            "শুভ সকাল" in spoken || "গুড মর্নিং" in spoken || "good morning" in spoken -> {
+                if (lang == "bn") "শুভ সকাল! দিনটা সুন্দর কাটুক। বলুন ফোনে কী দেখে দেব?" else "Good morning! How can I help today?"
+            }
+            "শুভ দুপুর" in spoken || "গুড আফটারনুন" in spoken || "good afternoon" in spoken -> {
+                if (lang == "bn") "শুভ দুপুর! বলুন কীভাবে সাহায্য করতে পারি?" else "Good afternoon! What can I check for you?"
+            }
+            "শুভ সন্ধ্যা" in spoken || "গুড ইভিনিং" in spoken || "good evening" in spoken -> {
+                if (lang == "bn") "শুভ সন্ধ্যা! বলুন ফোনে কী দেখে দেব?" else "Good evening! How can I help?"
+            }
+            "কেমন আছ" in spoken || "কী খবর" in spoken || "ভালো আছ" in spoken || "কী করছ" in spoken || "কি করছ" in spoken || "how are you" in spoken -> {
+                if (lang == "bn") "আমি বেশ ভালো আছি! আপনি কেমন আছেন? বলুন, ফোনে কী দেখে দেব?"
+                else "I'm doing great! Hope you're well too. What would you like me to check?"
             }
             "weather" in spoken || "news" in spoken || "cricket" in spoken || "youtube" in spoken || "আবহাওয়া" in spoken || "খবর" in spoken -> {
                 when (lang) {
-                    "bn" -> "দুঃখিত, ওটার অ্যাক্সেস আমার নেই—আমি কেবল এসডি ফোন ক্লিনার অ্যাপের ভেতরের স্ক্রিন ও ফাইল নিয়েই সাহায্য করতে পারি।"
-                    "hi" -> "माफ़ कीजिए, ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है—मैं केवल एसडी फ़ोन क्लीनर के अंदर मदद कर सकता हूँ।"
-                    else -> "Sorry, I don't have access outside SD Phone Cleaner — I can only help with files, scans, and tools inside this app."
+                    "bn" -> "বাইরের খবর বা আবহাওয়ার তথ্য আমার কাছে নেই, তবে ফোনের স্টোরেজ, ফটো বা হ্যাক চেক করতে চাইলে এখনি করে দিচ্ছি।"
+                    "hi" -> "बाहर की ताज़ा खबरें या मौसम की जानकारी मेरे पास नहीं है, लेकिन फ़ोन की स्टोरेज, फ़ोटो या हैक चेक के लिए तुरंत मदद कर सकता हूँ।"
+                    else -> "I don't have live weather or news updates, but I'm right here if you want me to check your phone storage, photos, or security."
                 }
             }
             "hack" in spoken || "হ্যাক" in spoken || "হেক্স" in spoken || "হেক" in spoken || "হ্যাগ" in spoken || "হ্যক" in spoken || "হাক" in spoken ||
@@ -684,26 +882,67 @@ fun SDPhoneCleanerApp() {
                 if (lang == "bn") "আমি চেক করে বলছি—${dupGroups.size}টি ডুপ্লিকেট গ্রুপ পাওয়া গেছে (${formatBytes(rec)})। আসল ছবি নিরাপদ রেখে বাড়তি কপি ডিলিট করতে পারবেন।"
                 else "Let me check that for you — found ${dupGroups.size} duplicate group(s) (${formatBytes(rec)}). Originals stay safe."
             }
-            "photo" in spoken || "pic" in spoken || "image" in spoken || "ফটো" in spoken || "ছবি" in spoken -> {
+            "audio" in spoken || "music" in spoken || "song" in spoken || "mp3" in spoken || "recording" in spoken ||
+                "অডিও" in spoken || "ওডিও" in spoken || "গান" in spoken || "মিউজিক" in spoken || "রেকর্ডিং" in spoken || "ভয়েস নোট" in spoken || "ভয়েস নোট" in spoken -> {
+                subRoute = ActiveRoute.Storage("Audio")
+                if (itemsList.isNotEmpty()) {
+                    buildCategoryDetailReply("Audio", itemsList, lang)
+                } else {
+                    speakCategoryAfterScan = "Audio"
+                    requestSmartScanTick++
+                    val m = if (lang == "bn") "ফোনে কটা অডিও আছে ও কোনটা বেশি জায়গা নিয়েছে তা দেখতে এখনই অডিও ফোল্ডার স্ক্যান করছি।"
+                    else "Scanning your storage right now to inspect your audio files and sizes."
+                    "__DEFER_SPEAK__|$m"
+                }
+            }
+            "photo" in spoken || "pic" in spoken || "image" in spoken || "ফটো" in spoken || "ফোটো" in spoken || "ছবি" in spoken || "স্ক্রিনশট" in spoken -> {
                 subRoute = ActiveRoute.Storage("Photos")
-                val pSize = formatBytes(photos.sumOf { it.sizeBytes })
-                if (lang == "bn") "হ্যাঁ, এখনই দেখে বলছি—আপনার ফোনে ${photos.size}টি ফটো রয়েছে ($pSize)। আমি ফটো সেকশনটি খুলে দিয়েছি।"
-                else "Checking right now — you have ${photos.size} photo(s) using $pSize. Opening Photos for you."
+                if (itemsList.isNotEmpty()) {
+                    buildCategoryDetailReply("Photos", itemsList, lang)
+                } else {
+                    speakCategoryAfterScan = "Photos"
+                    requestSmartScanTick++
+                    val m = if (lang == "bn") "ফটো কটা আছে ও কোন ছবিটা কিসের তা দেখতে এখনি স্ক্যান করছি।"
+                    else "Scanning your photos right now to show counts, sizes, and folders."
+                    "__DEFER_SPEAK__|$m"
+                }
             }
-            "video" in spoken || "ভিডিও" in spoken -> {
+            "video" in spoken || "ভিডিও" in spoken || "বিডিও" in spoken -> {
                 subRoute = ActiveRoute.Storage("Videos")
-                val vSize = formatBytes(videos.sumOf { it.sizeBytes })
-                if (lang == "bn") "আমি দেখে বলছি—আপনার ডিভাইসে ${videos.size}টি ভিডিও রয়েছে ($vSize)।"
-                else "Checking right now — you have ${videos.size} video(s) totaling $vSize."
+                if (itemsList.isNotEmpty()) {
+                    buildCategoryDetailReply("Videos", itemsList, lang)
+                } else {
+                    speakCategoryAfterScan = "Videos"
+                    requestSmartScanTick++
+                    val m = if (lang == "bn") "কোন ভিডিওটা কত বড় ও কিসের তা দেখতে এখনই ভিডিওগুলো স্ক্যান করছি।"
+                    else "Scanning your videos right now to find the largest ones and their folders."
+                    "__DEFER_SPEAK__|$m"
+                }
             }
-            "apk" in spoken -> {
+            "apk" in spoken || "এপিকে" in spoken || "এপি কে" in spoken || "এ পি কে" in spoken || "অ্যাপিকে" in spoken || "ইনস্টলার" in spoken -> {
                 subRoute = ActiveRoute.Storage("APKs")
-                if (lang == "bn") "চেক করে বলছি—আপনার ডিভাইসে ${apks.size}টি APK ফাইল রয়েছে।"
-                else "Found ${apks.size} APK installer file(s) ready to inspect."
+                if (itemsList.isNotEmpty()) {
+                    buildCategoryDetailReply("APKs", itemsList, lang)
+                } else {
+                    speakCategoryAfterScan = "APKs"
+                    requestSmartScanTick++
+                    val m = if (lang == "bn") "ফোনে কটা APK ফাইল আছে তা দেখতে এখনি স্ক্যান করছি।"
+                    else "Scanning storage right now to count all APK files."
+                    "__DEFER_SPEAK__|$m"
+                }
             }
-            "all app" in spoken || "অ্যাপস" in spoken || "সোর্স" in spoken || "install source" in spoken -> {
+            "application" in spoken || "all app" in spoken || "অ্যাপ্লিকেশন" in spoken || "এপ্লিকেশন" in spoken || "অ্যাপলিকেশন" in spoken ||
+                "অ্যাপস" in spoken || "কি কি অ্যাপ" in spoken || "কী কী অ্যাপ" in spoken || "কটা অ্যাপ" in spoken || "apps" in spoken ||
+                "সোর্স" in spoken || "install source" in spoken -> {
                 subRoute = ActiveRoute.AppMgr(if ("source" in spoken || "সোর্স" in spoken) "sources" else "all")
-                if (lang == "bn") "অ্যাপ ম্যানেজার ও ইনস্টল সোর্স খুলে দিচ্ছি।" else "Opening App Management & Install Sources."
+                if (cachedApps.isNotEmpty()) {
+                    buildAppsSummaryReply(cachedApps, lang)
+                } else {
+                    requestAppsReportTick++
+                    val m = if (lang == "bn") "ফোনে কী কী অ্যাপ্লিকেশন ইনস্টল করা আছে তা এক্ষুনি তালিকা থেকে পড়ে শোনাচ্ছি।"
+                    else "Checking all installed applications right now."
+                    "__DEFER_SPEAK__|$m"
+                }
             }
             "whatsapp" in spoken || "social" in spoken || "হোয়াটসঅ্যাপ" in spoken || "সোশ্যাল" in spoken -> {
                 subRoute = ActiveRoute.Storage("WhatsApp")
@@ -717,14 +956,41 @@ fun SDPhoneCleanerApp() {
                 if (lang == "bn") "আমি দেখে বলছি—ব্যাটারির আসল ক্ষমতা ${bh.designCapacityMah} mAh এবং বর্তমান কার্যক্ষমতা ${bh.effectiveCapacityMah} mAh (${bh.healthPct}%)।"
                 else "Checking Battery Health — Original ${bh.designCapacityMah} mAh vs current effective ${bh.effectiveCapacityMah} mAh (${bh.healthPct}%)."
             }
-            "storage" in spoken || "space" in spoken || "gb" in spoken || "স্টোরেজ" in spoken || "জায়গা" in spoken || "জিবি" in spoken -> {
-                val hwTotal = formatHardwareTotalStorage(deviceSpace.totalBytes)
-                if (lang == "bn") "আপনার ফোনের মোট স্টোরেজ $hwTotal (ব্যবহারযোগ্য ${formatBytes(deviceSpace.totalBytes)})—যার মধ্যে ${formatBytes(deviceSpace.freeBytes)} ফাঁকা রয়েছে।"
-                else "Your phone has $hwTotal total storage (${formatBytes(deviceSpace.totalBytes)} usable), with ${formatBytes(deviceSpace.freeBytes)} currently free."
+            "জায়গা খাচ্ছে" in spoken || "জায়গা খাচ্ছে" in spoken || "জায়গা নিচ্ছে" in spoken || "জায়গা নিচ্ছে" in spoken ||
+                "বেশি জায়গা" in spoken || "বেশি জায়গা" in spoken || "ভরে গেছে" in spoken || "ফুল হয়ে" in spoken || "ফুল হয়ে" in spoken ||
+                "খালি হবে" in spoken || "খালি করব" in spoken || "বড় ফাইল" in spoken || "বড় ফাইল" in spoken || "খেয়ে নিচ্ছে" in spoken || "খেয়ে নিচ্ছে" in spoken ||
+                "most space" in spoken || "taking up" in spoken || "taking space" in spoken || "eating space" in spoken || "full storage" in spoken ||
+                "largest" in spoken || "biggest" in spoken || "what is using" in spoken || "clean space" in spoken -> {
+                if (itemsList.isNotEmpty()) {
+                    buildSpaceBreakdownReply(itemsList, dupGroups, deviceSpace, lang)
+                } else {
+                    speakSpaceSummaryAfterScan = true
+                    requestSmartScanTick++
+                    val m = if (lang == "bn") {
+                        "আপনার ফোনে এখন ${formatBytes(deviceSpace.usedBytes)} জায়গা ভর্তি। ঠিক কী কী বেশি জায়গা খাচ্ছে তা দেখতে এখনই ফাইলগুলো পরীক্ষা করছি।"
+                    } else {
+                        "You have ${formatBytes(deviceSpace.usedBytes)} used right now. Let me scan your files to tell you what is taking the most space."
+                    }
+                    "__DEFER_SPEAK__|$m"
+                }
             }
-            "hear" in spoken || "hello" in spoken || "hi" in spoken || "শুনতে" in spoken || "হ্যালো" in spoken -> {
-                if (lang == "bn") "হ্যাঁ, বলুন—ফটো, ডুপ্লিকেট, স্মার্ট স্ক্যান বা হ্যাক চেক কী করব?"
-                else "Yes, listening! Say Smart Scan, Optimise, Duplicates, Battery, or Hack Check."
+            "স্লো" in spoken || "হ্যাং" in spoken || "ল্যাগ" in spoken || "গরম" in spoken || "slow" in spoken || "hang" in spoken || "lag" in spoken || "heat" in spoken -> {
+                requestOptimiseTick++
+                if (lang == "bn") "ব্যাকগ্রাউন্ড অ্যাপ আর ক্যাশ জমলে ফোন ধীর হতে পারে। আমি এখনি র‍্যাম বুস্ট আর ক্যাশ ক্লিন শুরু করে দিচ্ছি।"
+                else "Background apps and cache can slow down the phone. Starting RAM boost and cache cleanup now."
+            }
+            "storage" in spoken || "space" in spoken || "gb" in spoken || "স্টোরেজ" in spoken || "জায়গা" in spoken || "জায়গা" in spoken || "জিবি" in spoken -> {
+                if (itemsList.isNotEmpty()) {
+                    buildSpaceBreakdownReply(itemsList, dupGroups, deviceSpace, lang)
+                } else {
+                    val hwTotal = formatHardwareTotalStorage(deviceSpace.totalBytes)
+                    if (lang == "bn") "আপনার ফোনের মোট স্টোরেজ $hwTotal, যার মধ্যে ${formatBytes(deviceSpace.usedBytes)} ব্যবহৃত ও ${formatBytes(deviceSpace.freeBytes)} ফাঁকা রয়েছে।"
+                    else "Your phone has $hwTotal total storage, with ${formatBytes(deviceSpace.usedBytes)} used and ${formatBytes(deviceSpace.freeBytes)} free."
+                }
+            }
+            "hear" in spoken || "hello" in spoken || "hi" in spoken || "শুনতে" in spoken || "হ্যালো" in spoken || "শুনছ" in spoken -> {
+                if (lang == "bn") "হ্যাঁ, পরিষ্কার শুনতে পাচ্ছি! বলুন কীভাবে সাহায্য করতে পারি?"
+                else "Yes, listening clearly! How can I help?"
             }
             "theft" in spoken || "alarm" in spoken || "চুরি" in spoken || "থেফট" in spoken -> {
                 subRoute = ActiveRoute.Theft
@@ -784,9 +1050,9 @@ fun SDPhoneCleanerApp() {
                 else "Opening Recent Deleted & Backup Vault to restore deleted photos, videos, and files."
             }
             else -> when (lang) {
-                "bn" -> "দুঃখিত, এ বিষয়ে আমার অ্যাক্সেস নেই বা এটি অ্যাপের বাইরের প্রশ্ন। আমি কেবল এই অ্যাপের ভেতরের স্মার্ট স্ক্যান, ফোন হ্যাক চেক, ডুপ্লিকেট ফটো, ব্যাটারি ও স্টোরেজ নিয়ে সাহায্য করতে পারি।"
-                "hi" -> "माफ़ कीजिए, इस बारे में मेरे पास जानकारी या एक्सेस नहीं है। मैं केवल इस ऐप के अंदर स्मार्ट स्कैन, हैक चेक, डुप्लीकेट फ़ाइलें और स्टोरेज में मदद कर सकता हूँ।"
-                else -> "Sorry, I can't answer that — I don't have access outside SD Phone Cleaner. Ask me to Smart Scan, Optimise, check if your phone is hacked, or inspect duplicates and battery."
+                "bn" -> "এই বিষয়ে সরাসরি তথ্য আমার কাছে নেই, তবে ফোনে কী বেশি জায়গা খাচ্ছে, ফটো-ভিডিও, ডুপ্লিকেট বা হ্যাক চেক করতে চাইলে বলুন, এখনি দেখে দিচ্ছি।"
+                "hi" -> "इस बारे में अभी मेरे पास जानकारी नहीं है, लेकिन फ़ोन की स्टोरेज, फ़ोटो या सुरक्षा जांचने के लिए जो चाहें पूछ सकते हैं।"
+                else -> "I don't have outside info for that, but I'm right here if you want me to see what's using storage, find duplicates, or scan for risks."
             }
         }
     }
@@ -946,6 +1212,9 @@ fun SDPhoneCleanerApp() {
 
     LaunchedEffect(Unit) {
         backupItems = loadBackupVaultItems(context)
+        scope.launch {
+            cachedApps = withContext(Dispatchers.IO) { scanInstalledApps(context, includeSystemDetails = false) }
+        }
         val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         if (upd != null) {
             availableUpdate = upd
@@ -1048,6 +1317,18 @@ fun SDPhoneCleanerApp() {
                 } else {
                     "Smart Scan Complete: ${merged.size} files • ${dupGroups.size} duplicate group(s)"
                 }
+                if (speakSpaceSummaryAfterScan) {
+                    speakSpaceSummaryAfterScan = false
+                    val report = buildSpaceBreakdownReply(merged, dupGroups, deviceSpace, aiState.languageCode)
+                    lastAiReply = report
+                    speakAi(report)
+                }
+                speakCategoryAfterScan?.let { cat ->
+                    speakCategoryAfterScan = null
+                    val detail = buildCategoryDetailReply(cat, merged, aiState.languageCode)
+                    lastAiReply = detail
+                    speakAi(detail)
+                }
             } catch (e: Throwable) {
                 scanStatus = "Scan error: ${e.message?.take(45) ?: "Please retry"}"
             } finally {
@@ -1134,6 +1415,18 @@ fun SDPhoneCleanerApp() {
 
     LaunchedEffect(requestOptimiseTick) {
         if (requestOptimiseTick > 0) runOptimiseFlow()
+    }
+
+    LaunchedEffect(requestAppsReportTick) {
+        if (requestAppsReportTick > 0) {
+            val apps = if (cachedApps.isNotEmpty()) cachedApps else withContext(Dispatchers.IO) {
+                scanInstalledApps(context, includeSystemDetails = false)
+            }
+            cachedApps = apps
+            val msg = buildAppsSummaryReply(apps, aiState.languageCode)
+            lastAiReply = msg
+            speakAi(msg)
+        }
     }
 
     LaunchedEffect(requestHackScanTick) {

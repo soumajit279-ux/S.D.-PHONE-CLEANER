@@ -1,11 +1,11 @@
 {
-  "version": "4.3.13",
-  "version_code": 22,
-  "android_build": 31,
-  "android_version": "4.3.13",
-  "title": "S.D.PHONE CLEANER v4.3.13 — Gemini-Style Always-On Conversational Mic + Barge-In, Natural App Name TTS & Hack Scan Fix",
-  "notes": "Adds Gemini-style Always-On continuous voice conversation on Android (1 tap to start, auto-relistens after each AI reply until tapped OFF) with hardware echo-canceled (AEC) mid-speech barge-in interruption, fixes Bengali/English 'Hack Scan' ('হ্যাক স্ক্যান'/'হেক্স ক্যান') routing to open Viruses & Risks scanner directly, and normalizes TTS pronunciation so 'S.D. PHONE CLEANER' speaks smoothly without spelling letter-by-letter.",
+  "version": "4.3.14",
+  "version_code": 23,
+  "android_build": 32,
+  "android_version": "4.3.14",
+  "title": "S.D.PHONE CLEANER v4.3.14 — Natural Polite Human Voice, Cultural Greetings & Common-Sense Storage Breakdown",
+  "notes": "Upgrades the AI voice persona on Android & Windows to sound warm, polite, natural, and briskly conversational (1.10x Android / +10% Edge TTS) instead of robotic or sluggish; adds culturally respectful responses (Jai Shri Ram, Assalamu Alaikum / Wa alaikum assalam, Namaste, Hare Krishna, etc.) and warm human small-talk; and adds smart common-sense storage answers for 'What is taking up the most space on my phone?' with live category + largest-file breakdown.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.13/S.D.PHONE_CLEANER_Windows11_App.exe",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.13/SD_PHONE_CLEANER.apk"
+  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.14/S.D.PHONE_CLEANER_Windows11_App.exe",
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.14/SD_PHONE_CLEANER.apk"
 }

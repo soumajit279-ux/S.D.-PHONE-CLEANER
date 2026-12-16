@@ -284,7 +284,7 @@ class WindowsVoiceGuide:
                 mp3_path = os.path.join(tempfile.gettempdir(), f"sd_edge_{os.getpid()}_{my_gen}.mp3")
                 loop = asyncio.new_event_loop()
                 try:
-                    loop.run_until_complete(edge_tts.Communicate(spoken_txt, voice_name).save(mp3_path))
+                    loop.run_until_complete(edge_tts.Communicate(spoken_txt, voice_name, rate="+10%").save(mp3_path))
                 finally:
                     loop.close()
                 if my_gen == self._gen and os.path.exists(mp3_path) and os.path.getsize(mp3_path) >= 256:
@@ -695,10 +695,10 @@ def time_of_day_greeting_pair(memory: AIBrainMemory, hour: int | None = None) ->
 
     if lang == "bn":
         gr = {"morning": "শুভ সকাল", "afternoon": "শুভ দুপুর", "evening": "শুভ সন্ধ্যা", "night": "শুভ রাত্রি"}[slot]
-        return (f"{gr}{name}! বলুন, ফটো, স্ক্যান বা সিকিউরিটি কী দেখে দেব?", en_msg)
+        return (f"{gr}{name}! বলুন, কীভাবে সাহায্য করতে পারি?", en_msg)
     if lang == "hi":
         gr = {"morning": "सुप्रभात", "afternoon": "शुभ दोपहर", "evening": "शुभ संध्या", "night": "शुभ रात्रि"}[slot]
-        return (f"{gr}{name}! बताइए क्या स्कैन या चेक करना है?", en_msg)
+        return (f"{gr}{name}! बताइए, कैसे मदद कर सकता हूँ?", en_msg)
     if lang == "ta":
         return (f"வணக்கம்{name}! S.D. Phone Cleaner தயாராக உள்ளது.", en_msg)
     if lang == "te":
@@ -793,6 +793,27 @@ def analyze_in_app_screen(page_index: int, scan: ScanResult | None, memory: AIBr
     return analyze_in_app_screen_pair(page_index, scan, memory)[0]
 
 
+def _describe_file_context(item: object, lang: str) -> str:
+    p = str(getattr(item, "path", "") or "").lower()
+    n = str(getattr(item, "name", "") or "").lower()
+    s = str(getattr(item, "social_source", "") or "")
+    if s:
+        return f"{s} থেকে পাওয়া" if lang == "bn" else f"from {s}"
+    if "screenrecord" in p or "screenrecord" in n or "recorder" in n:
+        return "স্ক্রিন রেকর্ডিং" if lang == "bn" else "screen recording"
+    if "screenshot" in p or "screenshot" in n:
+        return "স্ক্রিনশট" if lang == "bn" else "screenshot"
+    if "call" in p or "call" in n:
+        return "কল রেকর্ডিং" if lang == "bn" else "call recording"
+    if "camera" in p or "dcim" in p:
+        return "ক্যামেরায় তোলা বা রেকর্ড করা" if lang == "bn" else "camera capture"
+    if "download" in p:
+        return "ডাউনলোড ফোল্ডার" if lang == "bn" else "Downloads folder"
+    if "music" in p or "audio" in p:
+        return "মিউজিক ও অডিও ফোল্ডার" if lang == "bn" else "Music folder"
+    return "স্টোরেজ ফোল্ডার" if lang == "bn" else "storage folder"
+
+
 def build_vip_voice_reply(
     query: str,
     language: str = "en",
@@ -830,7 +851,7 @@ def build_vip_voice_reply(
     # 1b. Capabilities / What can you do
     if any(k in q for k in (
         "what can you do", "who are you", "capabilities", "feature", "help",
-        "কী করতে পারো", "কি করতে পারো", "কী পারো", "কি পারো", "কি কি", "কী কী", "তুমি কে", "সাহায্য",
+        "কী করতে পারো", "কি করতে পারো", "কী পারো", "কি পারো", "কি কি কাজ", "কী কী কাজ", "কি কি পারো", "কী কী পারো", "তুমি কে", "সাহায্য",
         "ki korte paro", "ki paro", "ki koro", "kya kar sakte", "क्या कर सकते",
     )):
         en_cap = f"{who}I can run Smart Scan, check if your device is hacked, inspect risky APKs/EXEs, find duplicate photos & files, check Battery mAh, Data Usage, UPI Protector, and open Backup Vault. Outside this app, I don't have access."
@@ -838,18 +859,42 @@ def build_vip_voice_reply(
         hi_cap = f"{who}मैं इस ऐप के अंदर स्मार्ट स्कैन, डिवाइस हैक चेक, डुप्लीकेट फ़ोटो/फ़ाइलें, बैटरी, डेटा यूज़ेज, UPI प्रोटेक्टर और बैकअप वॉल्ट में मदद कर सकता हूँ—ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है।"
         return (bn_cap if lang == "bn" else hi_cap if lang == "hi" else en_cap, en_cap, None, None)
 
+    # 1c. Cultural, religious & polite conversational greetings
+    if any(k in q for k in ("জয় শ্রীরাম", "জয় শ্রীরাম", "জয় শ্রী রাম", "জয় শ্রী রাম", "শ্রীরাম", "jai shri ram", "jai shree ram", "jay shri ram", "jay shree ram", "जय श्री राम")):
+        return ("জয় শ্রীরাম! ভালো আছেন তো? বলুন কীভাবে সাহায্য করতে পারি?", "Jai Shri Ram! How can I help you today?", None, None)
+    if any(k in q for k in ("রাম রাম", "ram ram", "राम राम")):
+        return ("রাম রাম! বলুন, ফোনে কী দেখে দেব?", "Ram Ram! What should I check for you?", None, None)
+    if any(k in q for k in ("আসসালামু আলাইকুম", "আসসালামু", "আসসালাম", "ওয়ালাইকুম", "ওয়ালাইকুম", "assalam", "salam", "सलाम")):
+        return ("ওয়ালাইকুম আসসালাম! কেমন আছেন? বলুন কীভাবে সাহায্য করতে পারি?", "Wa alaikum assalam! How can I help you today?", None, None)
+    if any(k in q for k in ("আল্লাহু আকবার", "আলহামদুলিল্লাহ", "মাশাআল্লাহ", "ইনশাআল্লাহ", "সুবহানাল্লাহ", "খোদা হাফেজ", "allahu akbar", "alhamdulillah", "mashallah", "inshallah", "subhanallah")):
+        if "হাফেজ" in q or "hafiz" in q:
+            return ("খোদা হাফেজ! আবার প্রয়োজন হলে অবশ্যই বলবেন।", "Khuda Hafiz! Talk anytime.", None, None)
+        return ("আল্লাহু আকবার, খুব ভালো! বলুন ফোনে কী সাহায্য করতে পারি?", "Alhamdulillah! Tell me how I can help you today.", None, None)
+    if any(k in q for k in ("হরে কৃষ্ণ", "রাধে রাধে", "হর হর মহাদেব", "জয় মা", "জয় মা", "জয় গুরু", "হরে রাম", "hare krishna", "radhe radhe", "har har mahadev")):
+        if "রাধে" in q or "radhe" in q:
+            return ("রাধে রাধে! বলুন কীভাবে সাহায্য করতে পারি?", "Radhe Radhe! How can I help?", None, None)
+        if "মহাদেব" in q or "mahadev" in q:
+            return ("হর হর মহাদেব! বলুন ফোনে কী দেখে দেব?", "Har Har Mahadev! What should I check?", None, None)
+        return ("হরে কৃষ্ণ! ভালো আছেন তো? বলুন কী সাহায্য করতে পারি?", "Hare Krishna! Tell me how I can help.", None, None)
+    if any(k in q for k in ("নমস্কার", "নমস্তে", "প্রণাম", "আদাব", "সত শ্রী অকাল", "namaste", "nomoshkar", "pranam", "adab", "sat sri akal", "नमस्ते")):
+        return ("নমস্কার! বলুন, আপনার ফোনে কী দেখে দেব?", "Namaste! How can I help you today?", None, None)
+    if any(k in q for k in ("ধন্যবাদ", "থ্যাংক", "শুকরিয়া", "জাজাকাল্লাহ", "দারুণ", "সুপার", "খুব ভালো", "thank", "thanks", "awesome", "great")):
+        return ("অসংখ্য ধন্যবাদ! যেকোনো প্রয়োজনে আমাকে বলবেন, আমি পাশে আছি।", "You're very welcome! Ask anytime.", None, None)
+    if any(k in q for k in ("ভালো থেকো", "টাটা", "বাই", "আসি", "চলি", "bye", "good night", "শুভ রাত্রি")):
+        return ("ভালো থাকবেন! আবার দরকার হলে নিশ্চিন্তে বলবেন।", "Take care! Talk to you anytime.", None, None)
+
     # 2. Honest out-of-scope refusal
-    if any(k in q for k in ("weather", "news", "cricket", "movie", "song", "youtube", "google", "joke", "আবহাওয়া", "খবর", "ক্রিকেট", "মৌসম", "मौसम")):
-        en_r = "Sorry, I can only inspect files and tools inside S.D.PHONE CLEANER — I don't have permission or access outside this app."
-        bn_r = "দুঃখিত, ওটার তথ্য আমি বলতে পারব না—অ্যাপের বাইরে আমার অ্যাক্সেস বা পারমিশন নেই। তবে ফটো, স্টোরেজ বা ফোন হ্যাক চেক নিয়ে জিজ্ঞেস করতে পারেন।"
-        hi_r = "माफ़ कीजिए, ऐप के बाहर की जानकारी देखने का एक्सेस या अनुमति मेरे पास नहीं है।"
+    if any(k in q for k in ("weather", "news", "cricket", "movie", "song", "youtube", "google", "আবহাওয়া", "খবর", "ক্রিকেট", "মৌসম", "मौसम")):
+        en_r = "I don't have live outside info like news or weather, but I'm right here if you want me to check your storage, photos, or security."
+        bn_r = "বাইরের খবর বা আবহাওয়ার তথ্য আমার কাছে নেই, তবে ফোনের স্টোরেজ, ফটো, হ্যাক চেক বা স্পিড নিয়ে যেকোনো কিছু এখনি দেখে দিতে পারি।"
+        hi_r = "बाहर की ताज़ा खबरें या मौसम की जानकारी मेरे पास नहीं है, लेकिन फ़ोन की स्टोरेज, फ़ोटो या हैक चेक के लिए तुरंत मदद कर सकता हूँ।"
         return (bn_r if lang == "bn" else hi_r if lang == "hi" else en_r, en_r, None, None)
 
-    # 3. Greeting / Mic check
-    if any(k in q for k in ("hear", "hello", "hi ", "hey", "কেমন আছ", "শুনতে", "হ্যালো", "কেমন")):
-        en_g = f"Yes {who}I hear you clearly! Tell me what you want to check — Smart Scan, Hack Check, Photos, or Duplicates."
-        bn_g = f"হ্যাঁ {who}স্পষ্ট শুনতে পাচ্ছি! বলুন, স্মার্ট স্ক্যান, হ্যাক চেক, ফটো নাকি ডুপ্লিকেট দেখে দেব?"
-        hi_g = f"हाँ {who}मैं साफ़ सुन रहा हूँ! बताइए स्मार्ट स्कैन, हैक चेक या फ़ोटो क्या चेक करूँ?"
+    # 3. Warm human Greeting / Mic check
+    if any(k in q for k in ("hear", "hello", "hi ", "hey", "কেমন আছ", "কী খবর", "ভালো আছ", "শুনতে", "হ্যালো", "কেমন", "শুনছ", "how are you")):
+        en_g = f"I'm doing great, {who}and I can hear you clearly! What can I help you check?"
+        bn_g = f"আমি বেশ ভালো আছি! একদম পরিষ্কার শুনতে পাচ্ছি—বলুন কী সাহায্য করতে পারি?"
+        hi_g = f"मैं बिल्कुल ठीक हूँ और साफ़ सुन रहा हूँ! बताइए कैसे मदद करूँ?"
         return (bn_g if lang == "bn" else hi_g if lang == "hi" else en_g, en_g, None, None)
 
     # 4. Exact Hack / Risk verdict (live inspection of scanned APK/EXE installers!)
@@ -875,8 +920,22 @@ def build_vip_voice_reply(
         en_hk2 = "Opening Risk Scanner — running a quick scan so I can verify if any risky installers or hack scripts exist."
         return (bn_hk2 if lang == "bn" else en_hk2, en_hk2, 4, None)
 
-    # 5. Telemetry & Feature Commands
-    if any(k in q for k in ("photo", "pic", "image", "ফটো", "ছবি", "ফোটো")):
+    # 5. Telemetry & Feature Commands (media/audio/video/APK/apps BEFORE generic space-hog)
+    if any(k in q for k in ("audio", "music", "song", "mp3", "recording", "অডিও", "ওডিও", "গান", "মিউজিক", "রেকর্ডিং", "ভয়েস নোট", "ভয়েস নোট")):
+        if scan is not None:
+            audios = sorted([f for f in scan.files if f.category == FileCategory.AUDIO], key=lambda f: f.size_bytes, reverse=True)
+            if audios:
+                a_total = format_bytes(sum(f.size_bytes for f in audios))
+                top_a = audios[0]
+                src_a = _describe_file_context(top_a, lang)
+                top_names = ", ".join(f"{f.name} ({format_bytes(f.size_bytes)})" for f in audios[:3])
+                bn_au = f"মোট {len(audios)}টি অডিও ফাইল রয়েছে ({a_total})। সবচেয়ে বেশি জায়গা নিয়েছে {top_a.name} ({format_bytes(top_a.size_bytes)}, {src_a})। অডিওগুলো: {top_names}।"
+                en_au = f"You have {len(audios)} audio file(s) ({a_total}). Largest is {top_a.name} ({format_bytes(top_a.size_bytes)}, {src_a}). Top files: {top_names}."
+                return (bn_au if lang == "bn" else en_au, en_au, 1, None)
+            return ("স্ক্যান করা ফোল্ডারে কোনো অডিও ফাইল পাওয়া যায়নি।" if lang == "bn" else "No audio files found in scanned folders.", "No audio files found.", 1, None)
+        return ("কটা অডিও আছে ও কোনটার সাইজ বেশি তা দেখতে স্ক্যান শুরু করছি।" if lang == "bn" else "Starting scan to inspect audio files and sizes.", "Scanning audio files.", 0, None)
+
+    if any(k in q for k in ("photo", "pic", "image", "ফটো", "ছবি", "ফোটো", "স্ক্রিনশট")):
         if "dup" in q or "similar" in q or "ডুপ্লিকেট" in q:
             if scan is None:
                 return ("এখনো স্ক্যান হয়নি—ডুপ্লিকেট ফটো দেখতে স্ক্যান শুরু করছি।" if lang == "bn" else "Starting a scan to find duplicate photos now.", "Starting scan for duplicate photos.", 2, None)
@@ -884,9 +943,21 @@ def build_vip_voice_reply(
             rec = format_bytes(scan.total_reclaimable_bytes)
             return (f"{cnt}টি ডুপ্লিকেট ফটোর গ্রুপ রয়েছে ({rec})। ডুপ্লিকেট ফটো সেকশন খুলে দিচ্ছি।" if lang == "bn" else f"Found {cnt} duplicate photo groups reclaiming {rec}. Opening Duplicate Photos.", f"Found {cnt} duplicate photo groups.", 2, None)
         if scan is None:
-            return ("ফটো দেখতে স্ক্যান শুরু করছি বা ফটো ট্যাব খুলে দিচ্ছি।" if lang == "bn" else "Opening Photos view — run Scan Storage to count every photo.", "Opening Photos view.", 1, None)
+            return ("ফটো দেখতে স্ক্যান শুরু করছি।" if lang == "bn" else "Opening Photos view — run Scan Storage to count every photo.", "Opening Photos view.", 1, None)
+        photos = sorted([f for f in scan.files if f.category == FileCategory.PHOTOS], key=lambda f: f.size_bytes, reverse=True)
         st = scan.category_stats[FileCategory.PHOTOS]
-        return (f"আপনার {st.count}টি ফটো রয়েছে ({format_bytes(st.total_bytes)})। ফটো তালিকা খুলে দিচ্ছি।" if lang == "bn" else f"You have {st.count} photos ({format_bytes(st.total_bytes)}). Opening Photos.", f"You have {st.count} photos.", 1, None)
+        if photos:
+            top_p = photos[0]
+            src_p = _describe_file_context(top_p, lang)
+            return (
+                f"মোট {st.count}টি ফটো রয়েছে ({format_bytes(st.total_bytes)})। সবচেয়ে বড় ছবি হলো {top_p.name} ({format_bytes(top_p.size_bytes)}, {src_p})।"
+                if lang == "bn"
+                else f"You have {st.count} photos ({format_bytes(st.total_bytes)}). Largest is {top_p.name} ({format_bytes(top_p.size_bytes)}, {src_p}).",
+                f"You have {st.count} photos.",
+                1,
+                None,
+            )
+        return (f"আপনার {st.count}টি ফটো রয়েছে ({format_bytes(st.total_bytes)})।" if lang == "bn" else f"You have {st.count} photos.", f"You have {st.count} photos.", 1, None)
 
     if any(k in q for k in ("dup", "similar", "copy", "ডুপ্লিকেট")):
         if scan is None:
@@ -895,19 +966,97 @@ def build_vip_voice_reply(
         rec = format_bytes(scan.total_reclaimable_bytes)
         return (f"মোট {tot_g}টি ডুপ্লিকেট গ্রুপ পাওয়া গেছে ({rec})।" if lang == "bn" else f"Found {tot_g} duplicate groups reclaiming {rec}.", f"Found {tot_g} duplicate groups.", 2, None)
 
-    if any(k in q for k in ("video", "ভিডিও")):
+    if any(k in q for k in ("video", "ভিডিও", "বিডিও")):
         if scan is not None:
+            vids = sorted([f for f in scan.files if f.category == FileCategory.VIDEOS], key=lambda f: f.size_bytes, reverse=True)
             st = scan.category_stats[FileCategory.VIDEOS]
-            return (f"মোট {st.count}টি ভিডিও রয়েছে ({format_bytes(st.total_bytes)})। ভিডিও তালিকা খুলে দিচ্ছি।" if lang == "bn" else f"Found {st.count} videos ({format_bytes(st.total_bytes)}). Opening Videos.", f"Found {st.count} videos.", 1, None)
-        return ("ভিডিও তালিকা খুলে দিচ্ছি।" if lang == "bn" else "Opening Videos list.", "Opening Videos list.", 1, None)
+            if vids:
+                top_v = vids[0]
+                src_v = _describe_file_context(top_v, lang)
+                return (
+                    f"মোট {st.count}টি ভিডিও রয়েছে ({format_bytes(st.total_bytes)})। সবচেয়ে বেশি জায়গা খাচ্ছে {top_v.name} ({format_bytes(top_v.size_bytes)}), যেটি {src_v}।"
+                    if lang == "bn"
+                    else f"Found {st.count} videos ({format_bytes(st.total_bytes)}). Largest is {top_v.name} ({format_bytes(top_v.size_bytes)}, {src_v}).",
+                    f"Found {st.count} videos.",
+                    1,
+                    None,
+                )
+            return ("কোনো ভিডিও ফাইল পাওয়া যায়নি।" if lang == "bn" else "No video files found.", "No videos found.", 1, None)
+        return ("কোন ভিডিও বেশি জায়গা খাচ্ছে তা দেখতে স্ক্যান করছি।" if lang == "bn" else "Opening Videos list.", "Opening Videos list.", 1, None)
 
-    if any(k in q for k in ("whatsapp", "insta", "facebook", "social", "audio", "pdf", "doc", "ফাইল", "অডিও")):
+    if any(k in q for k in ("apk", "এপিকে", "এপি কে", "এ পি কে", "অ্যাপিকে", "ইনস্টলার")):
+        if scan is not None:
+            apks = sorted([f for f in scan.files if f.category == FileCategory.APKS], key=lambda f: f.size_bytes, reverse=True)
+            if apks:
+                names = ", ".join(f"{f.name} ({format_bytes(f.size_bytes)})" for f in apks[:3])
+                return (
+                    f"মোট {len(apks)}টি APK ফাইল পাওয়া গেছে ({format_bytes(sum(f.size_bytes for f in apks))})—যেমন {names}।"
+                    if lang == "bn"
+                    else f"Found {len(apks)} APK file(s): {names}.",
+                    f"Found {len(apks)} APK files.",
+                    1,
+                    None,
+                )
+            return ("কোনো APK ফাইল পাওয়া যায়নি।" if lang == "bn" else "No APK installer files found.", "No APKs found.", 1, None)
+        return ("কটা APK ফাইল আছে তা দেখতে স্ক্যান ও রিস্ক মনিটর খুলছি।" if lang == "bn" else "Opening APK & Risk Monitor.", "Opening APK Monitor.", 4, None)
+
+    if any(k in q for k in ("application", "all app", "apps", "অ্যাপ্লিকেশন", "এপ্লিকেশন", "অ্যাপলিকেশন", "অ্যাপস", "কি কি অ্যাপ", "কী কী অ্যাপ", "কটা অ্যাপ")):
+        return (
+            "ফোনের অ্যাপ ও ইনস্টলার তালিকা দেখতে Apps টুল ও রিস্ক স্ক্যানার খুলে দিচ্ছি।"
+            if lang == "bn"
+            else "Opening Applications & Install Sources overview.",
+            "Opening Applications overview.",
+            4,
+            None,
+        )
+
+    if any(k in q for k in ("whatsapp", "insta", "facebook", "social", "pdf", "doc", "ফাইল")):
         if scan is not None:
             wa_cnt = sum(1 for f in scan.files if f.social_source == "WhatsApp")
             return (f"মোট {len(scan.files)}টি ফাইলের মধ্যে WhatsApp-এ {wa_cnt}টি মিডিয়া রয়েছে। তালিকা খুলে দিচ্ছি।" if lang == "bn" else f"Found {len(scan.files)} files ({wa_cnt} from WhatsApp). Opening Social & Files.", f"Found {len(scan.files)} files.", 1, None)
         return ("সোশ্যাল মিডিয়া ও ফাইল তালিকা খুলে দিচ্ছি।" if lang == "bn" else "Opening Social & Storage Data.", "Opening Social & Storage Data.", 1, None)
 
-    if any(k in q for k in ("optimis", "optimiz", "smart", "scan", "storage", "space", "total", "স্ক্যান", "স্টোরেজ", "অপ্টিমাইজ", "অপটিমাইজ")):
+    # 5b. Common-sense storage breakdown: "What is taking up the most space?"
+    if any(k in q for k in (
+        "জায়গা খাচ্ছে", "জায়গা খাচ্ছে", "জায়গা নিচ্ছে", "জায়গা নিচ্ছে", "বেশি জায়গা", "বেশি জায়গা",
+        "ভরে গেছে", "ফুল হয়ে", "ফুল হয়ে", "খেয়ে নিচ্ছে", "খেয়ে নিচ্ছে", "বড় ফাইল", "বড় ফাইল", "बड़ी फ़ाइल",
+        "most space", "taking up", "taking space", "eating space", "full storage", "largest", "biggest", "heavy",
+    )):
+        if scan is not None and scan.files:
+            cat_names_bn = {
+                FileCategory.VIDEOS: "ভিডিও",
+                FileCategory.PHOTOS: "ফটো",
+                FileCategory.FILES: "ডকুমেন্ট ও বড় ফাইল",
+                FileCategory.AUDIO: "অডিও",
+                FileCategory.APKS: "APK/ইনস্টলার",
+            }
+            ranked = sorted(
+                ((cat, st.total_bytes, st.count) for cat, st in scan.category_stats.items() if st.total_bytes > 0),
+                key=lambda x: x[1],
+                reverse=True,
+            )
+            top_f = max(scan.files, key=lambda f: f.size_bytes)
+            dup_rec = format_bytes(scan.total_reclaimable_bytes)
+            if ranked:
+                top_cat, top_b, top_c = ranked[0]
+                sec = f" ও {cat_names_bn.get(ranked[1][0], 'অন্যান্য ফাইল')} ({format_bytes(ranked[1][1])})" if len(ranked) > 1 else ""
+                bn_sp = (
+                    f"সবচেয়ে বেশি জায়গা নিয়েছে {cat_names_bn.get(top_cat, top_cat.value)} ({top_c}টি ফাইল, {format_bytes(top_b)}){sec}। "
+                    f"সবচেয়ে বড় ফাইলটি হলো {top_f.name} ({format_bytes(top_f.size_bytes)}), আর ডুপ্লিকেট থেকে {dup_rec} খালি করা যাবে।"
+                )
+                en_sp = (
+                    f"Most space is used by {top_cat.value} ({top_c} files, {format_bytes(top_b)}). "
+                    f"Your largest file is {top_f.name} ({format_bytes(top_f.size_bytes)}), with {dup_rec} reclaimable from duplicates."
+                )
+                return (bn_sp if lang == "bn" else en_sp, en_sp, 1, None)
+        return (
+            "কোন ফাইল বা ক্যাটাগরি সবচেয়ে বেশি জায়গা খাচ্ছে তা দেখতে এখনই একটি স্মার্ট স্ক্যান শুরু করছি।",
+            "Let me scan your storage right now to see what is using the most space.",
+            0,
+            None,
+        )
+
+    if any(k in q for k in ("optimis", "optimiz", "smart", "scan", "storage", "space", "total", "স্ক্যান", "স্টোরেজ", "জায়গা", "জায়গা", "অপ্টিমাইজ", "অপটিমাইজ")):
         if "optimis" in q or "optimiz" in q or "smart" in q or "অপ্টিমাইজ" in q or "অপটিমাইজ" in q or "স্ক্যান" in q:
             return ("এখনই স্মার্ট স্ক্যান ও অপ্টিমাইজ শুরু করছি।" if lang == "bn" else "Starting Smart Scan right now.", "Starting Smart Scan right now.", 0, None)
         if scan is not None:
@@ -938,10 +1087,10 @@ def build_vip_voice_reply(
     if any(k in q for k in ("delete", "remove", "clean", "ডিলিট")):
         return ("নিরাপত্তার জন্য আমি অটো-ডিলিট করি না—আগে ফাইল সিলেক্ট করে Delete চাপুন ও অনুমতি দিন।" if lang == "bn" else "For your safety, I never auto-delete. Select files, click Delete, and approve permission.", "Select files first and confirm permission to delete.", None, None)
 
-    # 6. Clear Gemini-style bounded fallback for ANY other out-of-scope or random question
-    en_unk = "Sorry, I don't have access or permission outside S.D.PHONE CLEANER. Ask me to run Smart Scan, check if your device is hacked, inspect photos/duplicates, or open any tool."
-    bn_unk = "দুঃখিত, আমি ওই কাজটি করতে পারব না বা বাইরের তথ্যের পারমিশন আমার নেই। তবে অ্যাপের ভেতরের স্মার্ট স্ক্যান, হ্যাক চেক, ফটো, ডুপ্লিকেট বা টুলস নিয়ে সাহায্য করতে পারি।"
-    hi_unk = "माफ़ कीजिए, ऐप के बाहर की जानकारी या अनुमति मेरे पास नहीं है। मैं स्मार्ट स्कैन, हैक चेक, फ़ोटो और टूल्स में मदद कर सकता हूँ।"
+    # 6. Warm, polite conversational fallback (no robotic wording)
+    en_unk = "I don't have outside info for that, but I'm right here if you want me to check what's taking up space, scan duplicates, or check device security."
+    bn_unk = "এই বিষয়ে সরাসরি তথ্য আমার কাছে নেই, তবে আপনার ডিভাইসে কী বেশি জায়গা খাচ্ছে, ফটো-ভিডিও বা সিকিউরিটি চেক করতে চাইলে বলুন, এখনি দেখে দিচ্ছি।"
+    hi_unk = "इस विषय में मेरे पास बाहर की जानकारी नहीं है, लेकिन फ़ोन की स्टोरेज, फ़ोटो या सुरक्षा जांचने के लिए जो चाहें पूछ सकते हैं।"
     return (bn_unk if lang == "bn" else hi_unk if lang == "hi" else en_unk, en_unk, None, None)
 
 
