@@ -231,6 +231,29 @@ fun cleanSpokenName(raw: String, email: String = ""): String {
     }
 }
 
+fun normalizeTtsPronunciation(text: String, langCode: String): String {
+    val spokenApp = when (langCode) {
+        "bn" -> "এসডি ফোন ক্লিনার"
+        "hi" -> "एसडी फ़ोन क्लीनर"
+        else -> "SD Phone Cleaner"
+    }
+    var out = text
+        .replace(Regex("S\\.?D\\.?\\s*PHONE\\s+CLEANER", RegexOption.IGNORE_CASE), spokenApp)
+        .replace(
+            Regex("\\bS\\.D\\.(?=\\s|$|[.,!?—-])", RegexOption.IGNORE_CASE),
+            when (langCode) {
+                "bn", "hi" -> if (langCode == "bn") "এসডি" else "एसडी"
+                else -> "SD"
+            }
+        )
+    if (langCode == "bn") {
+        out = out.replace(Regex("\\bSoumajit\\b", RegexOption.IGNORE_CASE), "সৌমজিৎ")
+    } else if (langCode == "hi") {
+        out = out.replace(Regex("\\bSoumajit\\b", RegexOption.IGNORE_CASE), "सौमजीत")
+    }
+    return out
+}
+
 val AI_VOICE_PERSONAS = listOf(
     VoicePersonaOption("female_warm", "Ananya (Female • Natural)", 1.00f, 0.98f),
     VoicePersonaOption("male_jarvis", "JARVIS Core (Male • Balanced)", 0.96f, 0.98f),

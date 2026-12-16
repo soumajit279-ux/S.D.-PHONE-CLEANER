@@ -242,7 +242,7 @@ fun StorageAndSocialScreen(
 }
 
 @Composable
-fun VirusRiskScreen(onBack: () -> Unit, onOpenStorage: () -> Unit, onOpenBoost: () -> Unit) {
+fun VirusRiskScreen(onBack: () -> Unit, onOpenStorage: () -> Unit, onOpenBoost: () -> Unit, externalScanTick: Int = 0) {
     val context = LocalContext.current
     var apps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var scanning by remember { mutableStateOf(true) }
@@ -250,7 +250,7 @@ fun VirusRiskScreen(onBack: () -> Unit, onOpenStorage: () -> Unit, onOpenBoost: 
     var currentAppName by remember { mutableStateOf("Initializing package scan...") }
     var scanNonce by remember { mutableStateOf(0) }
 
-    LaunchedEffect(scanNonce) {
+    LaunchedEffect(scanNonce, externalScanTick) {
         scanning = true
         progressPct = 0
         val loaded = scanInstalledApps(context, includeSystemDetails = false)

@@ -65,6 +65,20 @@ EDGE_VOICES = {
 
 
 def _pronounce_for_tts(text: str, lang_code: str) -> str:
+    spoken_app = (
+        "এসডি ফোন ক্লিনার"
+        if lang_code == "bn"
+        else "एसडी फ़ोन क्लीनर"
+        if lang_code == "hi"
+        else "SD Phone Cleaner"
+    )
+    text = re.sub(r"S\.?D\.?\s*PHONE\s+CLEANER", spoken_app, text, flags=re.IGNORECASE)
+    text = re.sub(
+        r"\bS\.D\.(?=\s|$|[.,!?—-])",
+        "এসডি" if lang_code == "bn" else "एसडी" if lang_code == "hi" else "SD",
+        text,
+        flags=re.IGNORECASE,
+    )
     if lang_code == "bn":
         text = re.sub(r"\bSoumajit\b", "সৌমজিৎ", text, flags=re.IGNORECASE)
     elif lang_code == "hi":
@@ -839,7 +853,11 @@ def build_vip_voice_reply(
         return (bn_g if lang == "bn" else hi_g if lang == "hi" else en_g, en_g, None, None)
 
     # 4. Exact Hack / Risk verdict (live inspection of scanned APK/EXE installers!)
-    if any(k in q for k in ("hack", "spy", "virus", "risk", "malware", "safe", "হ্যাক", "ভাইরাস", "সুরক্ষিত", "নিরাপদ", "हैक्ड")):
+    if any(k in q for k in (
+        "hack", "hex", "heck", "spy", "virus", "risk", "malware", "safe", "security",
+        "হ্যাক", "হেক্স", "হেক", "হ্যাগ", "হ্যক", "হাক", "ভাইরাস", "রিস্ক", "সিকিউরিটি",
+        "নিরাপত্তা", "সুরক্ষিত", "নিরাপদ", "ম্যালওয়্যার", "हैक्ड",
+    )):
         if scan is not None:
             risky_exts = {".apk", ".xapk", ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".scr"}
             flagged = [f for f in scan.files if f.extension.lower() in risky_exts]

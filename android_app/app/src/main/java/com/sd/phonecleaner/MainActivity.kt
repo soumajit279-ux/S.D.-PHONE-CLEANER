@@ -9,10 +9,16 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -84,9 +90,11 @@ import java.util.Calendar
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -290,6 +298,128 @@ fun SDPhoneCleanerApp() {
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateCheckMessage by remember { mutableStateOf<String?>(null) }
 
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var liveMicOn by remember { mutableStateOf(false) }
+    var micListeningNow by remember { mutableStateOf(false) }
+    var aiSpeakingNow by remember { mutableStateOf(false) }
+    val bargeInRunning = remember { AtomicBoolean(false) }
+    val startListeningRef = remember { arrayOfNulls<() -> Unit>(1) }
+    var activeBargeInRecord by remember { mutableStateOf<AudioRecord?>(null) }
+    var activeBargeInAec by remember { mutableStateOf<AcousticEchoCanceler?>(null) }
+    var activeRelistenRunnable by remember { mutableStateOf<Runnable?>(null) }
+
+    fun cancelScheduledRelisten() {
+        activeRelistenRunnable?.let { mainHandler.removeCallbacks(it) }
+        activeRelistenRunnable = null
+    }
+
+    fun stopBargeInWatcher() {
+        bargeInRunning.set(false)
+        try { activeBargeInAec?.release() } catch (_: Throwable) {}
+        activeBargeInAec = null
+        try { activeBargeInRecord?.stop() } catch (_: Throwable) {}
+        try { activeBargeInRecord?.release() } catch (_: Throwable) {}
+        activeBargeInRecord = null
+    }
+
+    fun scheduleAutoRelisten(delayMs: Long = 280L) {
+        cancelScheduledRelisten()
+        if (!liveMicOn || !aiState.aiEnabled) return
+        val r = Runnable {
+            activeRelistenRunnable = null
+            if (liveMicOn && aiState.aiEnabled && !micListeningNow && !aiSpeakingNow) {
+                startListeningRef[0]?.invoke()
+            }
+        }
+        activeRelistenRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    fun startBargeInWatcher() {
+        if (!liveMicOn || !aiState.aiEnabled) return
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        stopBargeInWatcher()
+        if (!bargeInRunning.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.IO) {
+            var recorder: AudioRecord? = null
+            var aec: AcousticEchoCanceler? = null
+            try {
+                val sampleRate = 16000
+                val minBuf = AudioRecord.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(1280)
+                val rec = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2
+                )
+                if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                    try { rec.release() } catch (_: Throwable) {}
+                    return@launch
+                }
+                recorder = rec
+                if (AcousticEchoCanceler.isAvailable()) {
+                    try {
+                        aec = AcousticEchoCanceler.create(rec.audioSessionId)?.also { it.enabled = true }
+                    } catch (_: Throwable) {}
+                }
+                withContext(Dispatchers.Main) {
+                    activeBargeInRecord = rec
+                    activeBargeInAec = aec
+                }
+                rec.startRecording()
+                val startMs = System.currentTimeMillis()
+                val frame = ShortArray(640) // 40ms @ 16kHz
+                var hotFrames = 0
+                while (bargeInRunning.get()) {
+                    val read = rec.read(frame, 0, frame.size)
+                    if (read <= 0) break
+                    if (System.currentTimeMillis() - startMs < 500L) continue
+                    var sumSq = 0.0
+                    for (i in 0 until read) {
+                        val s = frame[i].toDouble()
+                        sumSq += s * s
+                    }
+                    val rms = sqrt(sumSq / read.coerceAtLeast(1))
+                    if (rms > 1650.0) {
+                        hotFrames++
+                        if (hotFrames >= 3) {
+                            bargeInRunning.set(false)
+                            break
+                        }
+                    } else {
+                        hotFrames = 0
+                    }
+                }
+                val triggered = !bargeInRunning.get() && hotFrames >= 3
+                try { aec?.release() } catch (_: Throwable) {}
+                try { rec.stop() } catch (_: Throwable) {}
+                try { rec.release() } catch (_: Throwable) {}
+                recorder = null
+                aec = null
+                withContext(Dispatchers.Main) {
+                    if (activeBargeInRecord === rec) activeBargeInRecord = null
+                    activeBargeInAec = null
+                    if (triggered && liveMicOn) {
+                        cancelScheduledRelisten()
+                        try { tts.stop() } catch (_: Exception) {}
+                        aiSpeakingNow = false
+                        startListeningRef[0]?.invoke()
+                    }
+                }
+            } catch (_: Throwable) {
+                bargeInRunning.set(false)
+                try { aec?.release() } catch (_: Throwable) {}
+                try { recorder?.stop() } catch (_: Throwable) {}
+                try { recorder?.release() } catch (_: Throwable) {}
+            }
+        }
+    }
+
     var ttsReady by remember { mutableStateOf(false) }
     val tts = remember {
         var engineRef: TextToSpeech? = null
@@ -300,8 +430,43 @@ fun SDPhoneCleanerApp() {
         }
         engineRef
     }
+    LaunchedEffect(ttsReady) {
+        if (ttsReady) {
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    mainHandler.post {
+                        aiSpeakingNow = true
+                        if (liveMicOn && aiState.aiEnabled) startBargeInWatcher()
+                    }
+                }
+                override fun onDone(utteranceId: String?) {
+                    mainHandler.post {
+                        aiSpeakingNow = false
+                        stopBargeInWatcher()
+                        if (liveMicOn) scheduleAutoRelisten(260L)
+                    }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    mainHandler.post {
+                        aiSpeakingNow = false
+                        stopBargeInWatcher()
+                        if (liveMicOn) scheduleAutoRelisten(320L)
+                    }
+                }
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    mainHandler.post {
+                        aiSpeakingNow = false
+                        stopBargeInWatcher()
+                    }
+                }
+            })
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
+            cancelScheduledRelisten()
+            stopBargeInWatcher()
             try {
                 tts.stop()
                 tts.shutdown()
@@ -311,8 +476,13 @@ fun SDPhoneCleanerApp() {
     }
 
     fun speakAi(text: String, stateOverride: AiBrainState = aiState) {
-        if (!stateOverride.aiEnabled || !ttsReady || text.isBlank()) return
+        val spokenText = normalizeTtsPronunciation(text, stateOverride.languageCode)
+        if (!stateOverride.aiEnabled || !ttsReady || spokenText.isBlank()) {
+            if (liveMicOn) scheduleAutoRelisten(320L)
+            return
+        }
         try {
+            cancelScheduledRelisten()
             val loc = when (stateOverride.languageCode) {
                 "bn" -> Locale("bn", "IN")
                 "hi" -> Locale("hi", "IN")
@@ -345,8 +515,11 @@ fun SDPhoneCleanerApp() {
                 } ?: if (wantMale) sameLang.firstOrNull { v -> femaleMarkers.none { v.name.lowercase().contains(it) } } else sameLang.firstOrNull()
                 if (match != null) tts.voice = match
             }
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sd_ai_msg")
+            tts.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, "sd_ai_msg")
         } catch (_: Exception) {
+            aiSpeakingNow = false
+            stopBargeInWatcher()
+            if (liveMicOn) scheduleAutoRelisten(320L)
         }
     }
 
@@ -399,13 +572,12 @@ fun SDPhoneCleanerApp() {
         else -> "en-IN"
     }
 
-    var liveMicOn by remember { mutableStateOf(false) }
-    var micListeningNow by remember { mutableStateOf(false) }
     var lastHeardText by remember { mutableStateOf<String?>(null) }
     var lastAiReply by remember { mutableStateOf<String?>(null) }
     var requestSmartScanTick by remember { mutableStateOf(0) }
     var requestOptimiseTick by remember { mutableStateOf(0) }
     var requestHackScanTick by remember { mutableStateOf(0) }
+    var micConsecutiveErrors by remember { mutableStateOf(0) }
 
     val speechRecognizer = remember {
         try {
@@ -473,22 +645,27 @@ fun SDPhoneCleanerApp() {
                 "কী করতে পারো" in spoken || "কি করতে পারো" in spoken || "কী পারো" in spoken || "কি পারো" in spoken || "কি কি" in spoken || "কী কী" in spoken || "তুমি কে" in spoken || "সাহায্য" in spoken ||
                 "ki korte paro" in spoken || "ki paro" in spoken -> {
                 when (lang) {
-                    "bn" -> "আমি S.D.PHONE CLEANER অ্যাপের ভেতর আপনার সব কাজ করে দিতে পারি—স্মার্ট স্ক্যান, সিস্টেম অপ্টিমাইজ, ফোন হ্যাক চেক, ডুপ্লিকেট ফটো ও ফাইল খোঁজা, ব্যাটারি mAh ও UPI প্রোটেক্টর দেখা। তবে অ্যাপের বাইরের কাজের অ্যাক্সেস আমার নেই।"
-                    "hi" -> "मैं S.D.PHONE CLEANER ऐप के अंदर के सभी काम कर सकता हूँ—स्मार्ट स्कैन, सिस्टम ऑप्टिमाइज़, फ़ोन हैक चेक, डुप्लीकेट फ़ोटो व फ़ाइलें खोजना, बैटरी mAh और UPI प्रोटेक्टर। ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है।"
-                    else -> "I can handle everything inside S.D.PHONE CLEANER — Smart Scan, RAM Optimise, Phone Hack Check, Duplicate Photos & Files, Battery mAh, and UPI Protector. I don't have access outside this app."
+                    "bn" -> "আমি এসডি ফোন ক্লিনার অ্যাপের ভেতর আপনার সব কাজ করে দিতে পারি—স্মার্ট স্ক্যান, সিস্টেম অপ্টিমাইজ, ফোন হ্যাক চেক, ডুপ্লিকেট ফটো ও ফাইল খোঁজা, ব্যাটারি mAh ও UPI প্রোটেক্টর দেখা। তবে অ্যাপের বাইরের কাজের অ্যাক্সেস আমার নেই।"
+                    "hi" -> "मैं एसडी फ़ोन क्लीनर ऐप के अंदर के सभी काम कर सकता हूँ—स्मार्ट स्कैन, सिस्टम ऑप्टिमाइज़, फ़ोन हैक चेक, डुप्लीकेट फ़ोटो व फ़ाइलें खोजना, बैटरी mAh और UPI प्रोटेक्टर। ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है।"
+                    else -> "I can handle everything inside SD Phone Cleaner — Smart Scan, RAM Optimise, Phone Hack Check, Duplicate Photos & Files, Battery mAh, and UPI Protector. I don't have access outside this app."
                 }
             }
             "weather" in spoken || "news" in spoken || "cricket" in spoken || "youtube" in spoken || "আবহাওয়া" in spoken || "খবর" in spoken -> {
                 when (lang) {
-                    "bn" -> "দুঃখিত, ওটার অ্যাক্সেস আমার নেই—আমি কেবল S.D.PHONE CLEANER অ্যাপের ভেতরের স্ক্রিন ও ফাইল নিয়েই সাহায্য করতে পারি।"
-                    "hi" -> "माफ़ कीजिए, ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है—मैं केवल S.D.PHONE CLEANER के अंदर मदद कर सकता हूँ।"
-                    else -> "Sorry, I don't have access outside S.D.PHONE CLEANER — I can only help with files, scans, and tools inside this app."
+                    "bn" -> "দুঃখিত, ওটার অ্যাক্সেস আমার নেই—আমি কেবল এসডি ফোন ক্লিনার অ্যাপের ভেতরের স্ক্রিন ও ফাইল নিয়েই সাহায্য করতে পারি।"
+                    "hi" -> "माफ़ कीजिए, ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है—मैं केवल एसडी फ़ोन क्लीनर के अंदर मदद कर सकता हूँ।"
+                    else -> "Sorry, I don't have access outside SD Phone Cleaner — I can only help with files, scans, and tools inside this app."
                 }
             }
-            "hack" in spoken || "spy" in spoken || "হ্যাক" in spoken || "হ্যাকিং" in spoken || "নিরাপদ" in spoken || "safe" in spoken -> {
+            "hack" in spoken || "হ্যাক" in spoken || "হেক্স" in spoken || "হেক" in spoken || "হ্যাগ" in spoken || "হ্যক" in spoken || "হাক" in spoken ||
+                "hex" in spoken || "heck" in spoken || "spy" in spoken || "virus" in spoken || "risk" in spoken || "malware" in spoken ||
+                "security" in spoken || "ভাইরাস" in spoken || "রিস্ক" in spoken || "সিকিউরিটি" in spoken || "সুরক্ষিত" in spoken || "নিরাপত্তা" in spoken ||
+                "নিরাপদ" in spoken || "ম্যালওয়্যার" in spoken || "safe" in spoken -> {
+                subRoute = ActiveRoute.Viruses
                 requestHackScanTick++
-                if (lang == "bn") "আমি এখনই আপনার ফোনের সব ইনস্টল করা অ্যাপ, আননোন সোর্স ও স্ক্রিন-ওভারলে পারমিশন স্ক্যান করে দেখছি..."
-                else "Scanning installed apps, sideloaded APKs, and screen-overlay permissions now..."
+                val waitMsg = if (lang == "bn") "আমি এখনই আপনার ফোনের সব অ্যাপ, আননোন সোর্স ও হ্যাক ঝুঁকি স্ক্যান করে দেখছি..."
+                else "Scanning installed apps, sideloaded APKs, and hack risks right now..."
+                "__DEFER_SPEAK__|$waitMsg"
             }
             "optimis" in spoken || "optimiz" in spoken || "অপ্টিমাইজ" in spoken || "অপটিমাইজ" in spoken || "অপটিমাইজেশন" in spoken -> {
                 requestOptimiseTick++
@@ -608,8 +785,22 @@ fun SDPhoneCleanerApp() {
             else -> when (lang) {
                 "bn" -> "দুঃখিত, এ বিষয়ে আমার অ্যাক্সেস নেই বা এটি অ্যাপের বাইরের প্রশ্ন। আমি কেবল এই অ্যাপের ভেতরের স্মার্ট স্ক্যান, ফোন হ্যাক চেক, ডুপ্লিকেট ফটো, ব্যাটারি ও স্টোরেজ নিয়ে সাহায্য করতে পারি।"
                 "hi" -> "माफ़ कीजिए, इस बारे में मेरे पास जानकारी या एक्सेस नहीं है। मैं केवल इस ऐप के अंदर स्मार्ट स्कैन, हैक चेक, डुप्लीकेट फ़ाइलें और स्टोरेज में मदद कर सकता हूँ।"
-                else -> "Sorry, I can't answer that — I don't have access outside S.D.PHONE CLEANER. Ask me to Smart Scan, Optimise, check if your phone is hacked, or inspect duplicates and battery."
+                else -> "Sorry, I can't answer that — I don't have access outside SD Phone Cleaner. Ask me to Smart Scan, Optimise, check if your phone is hacked, or inspect duplicates and battery."
             }
+        }
+    }
+
+    fun dispatchVoiceCommand(spokenText: String) {
+        val raw = handleVoiceInput(spokenText)
+        if (raw.startsWith("__DEFER_SPEAK__|")) {
+            lastHeardText = spokenText
+            lastAiReply = raw.substringAfter("__DEFER_SPEAK__|")
+        } else if (raw.isNotBlank()) {
+            lastHeardText = spokenText
+            lastAiReply = raw
+            speakAi(raw)
+        } else if (liveMicOn) {
+            scheduleAutoRelisten(320L)
         }
     }
 
@@ -619,15 +810,16 @@ fun SDPhoneCleanerApp() {
         if (res.resultCode == Activity.RESULT_OK) {
             val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: ""
             if (spoken.isNotBlank()) {
-                val reply = handleVoiceInput(spoken)
-                lastHeardText = spoken
-                lastAiReply = reply
-                speakAi(reply)
+                dispatchVoiceCommand(spoken)
             }
         }
     }
 
     fun startInlineListening() {
+        cancelScheduledRelisten()
+        stopBargeInWatcher()
+        try { tts.stop() } catch (_: Exception) {}
+        aiSpeakingNow = false
         val sr = speechRecognizer
         if (sr == null) {
             try {
@@ -651,62 +843,66 @@ fun SDPhoneCleanerApp() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             }
             sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { micListeningNow = true }
-                override fun onBeginningOfSpeech() {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    micListeningNow = true
+                    micConsecutiveErrors = 0
+                }
+                override fun onBeginningOfSpeech() {
+                    micConsecutiveErrors = 0
+                }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() { micListeningNow = false }
                 override fun onError(error: Int) {
                     micListeningNow = false
-                    liveMicOn = false
-                    if (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                        error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-                        error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
-                        error == SpeechRecognizer.ERROR_CLIENT ||
-                        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-                    ) {
-                        try {
-                            val popup = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLocaleTag(aiState.languageCode))
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLocaleTag(aiState.languageCode))
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak in ${aiState.languageCode.uppercase()}...")
-                            }
-                            voiceCommandLauncher.launch(popup)
-                        } catch (_: Exception) {
-                            lastHeardText = null
-                            lastAiReply = if (aiState.languageCode == "bn") "শুনতে পাইনি—মাইকে আবার বলুন বা 💬 আইকনে লিখে জিজ্ঞেস করুন।" else "Didn't catch that — tap Mic or 💬 Ask to type."
-                        }
+                    if (!liveMicOn) return
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        liveMicOn = false
+                        lastAiReply = if (aiState.languageCode == "bn") "মাইক্রোফোন পারমিশন দিন যাতে কথা শুনতে পারি।" else "Microphone permission required for live voice."
+                        return
                     }
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        // Quiet silence in always-on conversation mode -> keep mic alive smoothly without modal popup
+                        scheduleAutoRelisten(280L)
+                        return
+                    }
+                    micConsecutiveErrors += 1
+                    if (micConsecutiveErrors >= 6) {
+                        liveMicOn = false
+                        micConsecutiveErrors = 0
+                        lastAiReply = if (aiState.languageCode == "bn") "ভয়েস সার্ভিস সাময়িক ব্যস্ত—মাইক বাটনে আবার ট্যাপ করুন বা 💬 লিখে বলুন।" else "Voice service busy — tap Mic again or 💬 Ask to type."
+                        return
+                    }
+                    try { sr.cancel() } catch (_: Exception) {}
+                    scheduleAutoRelisten(450L)
                 }
                 override fun onResults(results: Bundle?) {
                     micListeningNow = false
-                    liveMicOn = false
+                    micConsecutiveErrors = 0
                     val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
                     if (scores != null && scores.isNotEmpty() && scores[0] > 0.01f && scores[0] < 0.22f) {
+                        if (liveMicOn) scheduleAutoRelisten(320L)
                         return
                     }
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
                     val trimmed = spoken.trim()
-                    if (trimmed.length >= 3 && !trimmed.all { it.isDigit() }) {
-                        val reply = handleVoiceInput(trimmed)
-                        if (reply.isNotBlank()) {
-                            lastHeardText = trimmed
-                            lastAiReply = reply
-                            speakAi(reply)
-                        }
+                    if (trimmed.length >= 2 && !trimmed.all { it.isDigit() }) {
+                        dispatchVoiceCommand(trimmed)
+                    } else if (liveMicOn) {
+                        scheduleAutoRelisten(320L)
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
-            try { tts.stop() } catch (_: Exception) {}
             sr.startListening(intent)
         } catch (_: Exception) {
             micListeningNow = false
-            liveMicOn = false
+            if (liveMicOn) scheduleAutoRelisten(500L)
         }
     }
+
+    startListeningRef[0] = { startInlineListening() }
 
     val recordAudioPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -959,7 +1155,6 @@ fun SDPhoneCleanerApp() {
                     "All installed apps passed security check — zero sideloaded threats or suspicious hack risks found."
                 }
             }
-            lastHeardText = null
             lastAiReply = msg
             speakAi(msg)
         }
@@ -1107,7 +1302,12 @@ fun SDPhoneCleanerApp() {
             )
             Column(modifier = Modifier.padding(pad).fillMaxSize()) {
                 AiCopilotBanner(
-                    advice = if (micListeningNow) "🎙️ Listening in ${aiState.languageCode.uppercase()}... Speak now" else if (!lastAiReply.isNullOrBlank()) (if (!lastHeardText.isNullOrBlank()) "\"$lastHeardText\" → $lastAiReply" else lastAiReply!!) else adviceText,
+                    advice = when {
+                        micListeningNow -> if (aiState.languageCode == "bn") "🎙️ শুনছি... বলুন (বন্ধ করতে মাইকে ট্যাপ করুন)" else "🎙️ Listening in ${aiState.languageCode.uppercase()}... Speak now"
+                        liveMicOn && aiSpeakingNow -> if (aiState.languageCode == "bn") "🔊 বলছি... মাঝখানে কথা বললেই শুনব (বার্জ-ইন চালু)" else "🔊 Speaking — interrupt anytime to talk"
+                        !lastAiReply.isNullOrBlank() -> if (!lastHeardText.isNullOrBlank()) "\"$lastHeardText\" → $lastAiReply" else lastAiReply!!
+                        else -> adviceText
+                    },
                     aiEnabled = aiState.aiEnabled,
                     liveMicOn = liveMicOn,
                     onSpeak = { speakAi(lastAiReply ?: adviceText) },
@@ -1119,6 +1319,9 @@ fun SDPhoneCleanerApp() {
                         if (!nextOn) {
                             liveMicOn = false
                             micListeningNow = false
+                            aiSpeakingNow = false
+                            cancelScheduledRelisten()
+                            stopBargeInWatcher()
                             try { tts.stop() } catch (_: Exception) {}
                             try { speechRecognizer?.cancel() } catch (_: Exception) {}
                         } else {
@@ -1129,6 +1332,10 @@ fun SDPhoneCleanerApp() {
                         if (liveMicOn) {
                             liveMicOn = false
                             micListeningNow = false
+                            aiSpeakingNow = false
+                            cancelScheduledRelisten()
+                            stopBargeInWatcher()
+                            try { tts.stop() } catch (_: Exception) {}
                             try { speechRecognizer?.cancel() } catch (_: Exception) {}
                         } else {
                             val hasRec = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -1217,7 +1424,8 @@ fun SDPhoneCleanerApp() {
                     ActiveRoute.Viruses -> VirusRiskScreen(
                         onBack = { subRoute = ActiveRoute.Home },
                         onOpenStorage = { subRoute = ActiveRoute.Storage("All") },
-                        onOpenBoost = { subRoute = ActiveRoute.Boost }
+                        onOpenBoost = { subRoute = ActiveRoute.Boost },
+                        externalScanTick = requestHackScanTick
                     )
                     ActiveRoute.Boost -> SystemBoostScreen(
                         onBack = { subRoute = ActiveRoute.Home },
@@ -1479,10 +1687,7 @@ fun SDPhoneCleanerApp() {
                         val q = askAiInput.trim()
                         showAskAiDialog = false
                         if (q.isNotBlank()) {
-                            val ans = handleVoiceInput(q)
-                            lastHeardText = q
-                            lastAiReply = ans
-                            speakAi(ans)
+                            dispatchVoiceCommand(q)
                         }
                     }
                 ) { Text("Ask") }

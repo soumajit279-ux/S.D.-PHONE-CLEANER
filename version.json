@@ -1,11 +1,11 @@
 {
-  "version": "4.3.12",
-  "version_code": 21,
-  "android_build": 29,
-  "android_version": "4.3.12",
-  "title": "S.D.PHONE CLEANER v4.3.12 — Real Standalone Windows 11 App (.exe), Fixed Mic/Portal Crash & Instant App Converter",
-  "notes": "Fixes the pythonw/uvicorn logging crash when tapping Mic or Phone Portal, adds 1-click 'Install App' button inside the portable client to convert & pin standalone S.D.PHONE CLEANER Windows 11 App (.exe) to Desktop & Start Menu, and adds full CI builds for both Android APK and standalone Windows 11 .exe.",
+  "version": "4.3.13",
+  "version_code": 22,
+  "android_build": 30,
+  "android_version": "4.3.13",
+  "title": "S.D.PHONE CLEANER v4.3.13 — Gemini-Style Always-On Conversational Mic + Barge-In, Natural App Name TTS & Hack Scan Fix",
+  "notes": "Adds Gemini-style Always-On continuous voice conversation on Android (1 tap to start, auto-relistens after each AI reply until tapped OFF) with hardware echo-canceled (AEC) mid-speech barge-in interruption, fixes Bengali/English 'Hack Scan' ('হ্যাক স্ক্যান'/'হেক্স ক্যান') routing to open Viruses & Risks scanner directly, and normalizes TTS pronunciation so 'S.D. PHONE CLEANER' speaks smoothly without spelling letter-by-letter.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.12/S.D.PHONE_CLEANER_Windows11_App.exe",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.12/SD_PHONE_CLEANER.apk"
+  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.13/S.D.PHONE_CLEANER_Windows11_App.exe",
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.13/SD_PHONE_CLEANER.apk"
 }
