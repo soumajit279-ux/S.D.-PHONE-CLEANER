@@ -56,6 +56,7 @@ from core.models import DeleteResult, DeviceTarget, FileCategory, FileItem, Scan
 from core.updater import APP_VERSION, WinUpdateInfo, check_windows_update, download_and_apply_update
 from core.voice_assistant import (
     AIBrainMemory,
+    BCP47_LOCALE,
     WindowsVoiceGuide,
     analyze_in_app_screen_pair,
     build_vip_voice_reply,
@@ -253,22 +254,26 @@ class UpdateCheckWorker(QThread):
 class VoiceListenWorker(QThread):
     heard = pyqtSignal(bool, str)
 
-    def __init__(self, language: str = "en") -> None:
+    def __init__(self, language: str = "en", device_index: int = -1) -> None:
         super().__init__()
         self.language = language
+        self.device_index = device_index
 
     def run(self) -> None:
-        ok, txt = listen_windows_voice_command(timeout_sec=6, language=self.language)
+        ok, txt = listen_windows_voice_command(timeout_sec=6, language=self.language, device_index=self.device_index)
         self.heard.emit(ok, txt)
 
 
 class MainWindow(QMainWindow):
     """Main window for S.D.PHONE CLEANER."""
 
+    voice_query_from_portal = pyqtSignal(str)
+
     def __init__(self, engine: CleanerEngine | None = None, icon_path: str | None = None, auto_check_updates: bool = True) -> None:
         super().__init__()
         self.engine = engine or CleanerEngine()
-        self.portal = PortalServerThread()
+        self.voice_query_from_portal.connect(self._handle_ai_user_query)
+        self.portal = PortalServerThread(on_voice_query=lambda t: self.voice_query_from_portal.emit(t))
         self.targets: list[DeviceTarget] = []
         self.current_scan: ScanResult | None = None
         self.scan_worker: ScanWorker | None = None
@@ -1211,7 +1216,10 @@ class MainWindow(QMainWindow):
         # Always stop any playing AI voice first so laptop mic never picks up its own speaker!
         self.voice_guide.stop()
         self.lbl_ai_advice.setText(f"🎙️ Listening ({self.ai_memory.language.upper()})... Speak clearly now.")
-        self.listen_worker = VoiceListenWorker(language=self.ai_memory.language)
+        self.listen_worker = VoiceListenWorker(
+            language=self.ai_memory.language,
+            device_index=getattr(self.ai_memory, "mic_device_index", -1),
+        )
         self.listen_worker.heard.connect(self._on_voice_command_heard)
         self.listen_worker.start()
 
@@ -1262,6 +1270,15 @@ class MainWindow(QMainWindow):
 
     def _on_voice_command_heard(self, ok: bool, txt: str) -> None:
         if not ok:
+            if txt == "__OPEN_WEB_VOICE__":
+                self.btn_ai_listen.setChecked(False)
+                self.btn_ai_listen.setText("🎙️ Mic: OFF")
+                self.portal.start()
+                bcp = BCP47_LOCALE.get(self.ai_memory.language, "bn-IN")
+                url = f"http://127.0.0.1:{self.portal.port}/voice?lang={bcp}"
+                QDesktopServices.openUrl(QUrl(url))
+                self.lbl_ai_advice.setText(f"🎙️ Voice Mic ({bcp}) opened in browser — speak naturally!")
+                return
             if txt == "__TIMEOUT__" and self.btn_ai_listen.isChecked():
                 QTimer.singleShot(450, self.start_voice_command_listen)
                 return

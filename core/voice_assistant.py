@@ -175,15 +175,17 @@ class AIBrainMemory:
 
 
 class WindowsVoiceGuide:
-    """Non-blocking multilingual AI voice guide with real native Bengali/Hindi/global MP3 TTS + SAPI fallback."""
+    """Serialized single-thread multilingual AI voice guide (zero overlapping/echo playback)."""
 
     def __init__(self, enabled: bool = True, memory: AIBrainMemory | None = None) -> None:
         self.memory = memory or AIBrainMemory.load()
         self.enabled = enabled and self.memory.ai_enabled and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
-        self._lock = threading.Lock()
+        self._cond = threading.Condition()
+        self._gen = 0
+        self._pending: tuple[int, str, str, str, str, int, str, bool] | None = None
         self._proc: subprocess.Popen | None = None
-        self._stop_event = threading.Event()
-        self._active_alias: str | None = None
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            threading.Thread(target=self._audio_loop, daemon=True).start()
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = enabled and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
@@ -193,146 +195,120 @@ class WindowsVoiceGuide:
             self.stop()
 
     def stop(self) -> None:
-        self._stop_event.set()
-        with self._lock:
+        with self._cond:
+            self._gen += 1
+            self._pending = None
             if self._proc and self._proc.poll() is None:
                 try:
                     self._proc.terminate()
                 except Exception:
                     pass
                 self._proc = None
-            if self._active_alias and os.name == "nt":
-                try:
-                    ctypes.windll.winmm.mciSendStringW(f"stop {self._active_alias}", None, 0, 0)
-                    ctypes.windll.winmm.mciSendStringW(f"close {self._active_alias}", None, 0, 0)
-                except Exception:
-                    pass
-                self._active_alias = None
+            self._cond.notify_all()
 
-    def _play_mp3_mci(self, mp3_path: str, alias: str) -> bool:
+    def _play_mp3_mci_poll(self, mp3_path: str, alias: str, my_gen: int) -> bool:
+        """Play MP3 strictly on its owning audio thread, aborting within 40ms on stop/replace."""
         winmm = ctypes.windll.winmm
+        opened = False
         try:
-            if self._stop_event.is_set() or not self.enabled:
-                return True
-            with self._lock:
-                self._active_alias = alias
+            with self._cond:
+                if self._gen != my_gen or not self.enabled:
+                    return True
             buf = ctypes.create_unicode_buffer(256)
             rc = winmm.mciSendStringW(f'open "{mp3_path}" type mpegvideo alias {alias}', buf, 255, 0)
             if rc != 0:
                 return False
-            winmm.mciSendStringW(f"play {alias} wait", None, 0, 0)
-            winmm.mciSendStringW(f"close {alias}", None, 0, 0)
+            opened = True
+            winmm.mciSendStringW(f"play {alias}", None, 0, 0)
+            while True:
+                with self._cond:
+                    if self._gen != my_gen or not self.enabled:
+                        return True
+                status_buf = ctypes.create_unicode_buffer(64)
+                rc_st = winmm.mciSendStringW(f"status {alias} mode", status_buf, 63, 0)
+                mode = (status_buf.value or "").strip().lower()
+                if rc_st != 0 or mode in ("stopped", "not ready", ""):
+                    break
+                time.sleep(0.04)
             return True
         except Exception:
             return False
         finally:
-            with self._lock:
-                if self._active_alias == alias:
-                    self._active_alias = None
+            if opened:
+                try:
+                    winmm.mciSendStringW(f"stop {alias}", None, 0, 0)
+                    winmm.mciSendStringW(f"close {alias}", None, 0, 0)
+                except Exception:
+                    pass
             try:
                 if os.path.exists(mp3_path):
                     os.remove(mp3_path)
             except OSError:
                 pass
 
-    def _play_edge_neural_tts(self, text: str, lang_code: str, gender: str) -> bool:
-        """Primary studio-grade human neural voice via edge-tts (bn-IN-TanishaaNeural / BashkarNeural, etc.)."""
-        if os.name != "nt":
-            return False
-        try:
-            import asyncio
-            import edge_tts  # type: ignore
+    def _audio_loop(self) -> None:
+        """Dedicated single playback thread so two voices can NEVER overlap or echo."""
+        while True:
+            with self._cond:
+                while self._pending is None:
+                    self._cond.wait()
+                job = self._pending
+                self._pending = None
 
-            pair = EDGE_VOICES.get(lang_code, EDGE_VOICES["en"])
-            voice_name = pair[1] if gender == "Male" else pair[0]
-            spoken_txt = _pronounce_for_tts(text, lang_code)
-            mp3_path = os.path.join(tempfile.gettempdir(), f"sd_edge_{os.getpid()}_{int(time.time() * 1000)}.mp3")
-            alias = f"sdedge_{os.getpid()}"
+            my_gen, primary_text, fallback_text, lang_prefix, gender, rate, pitch_pct, has_non_ascii = job
+            if my_gen != self._gen or not self.enabled:
+                continue
 
-            async def _synth() -> None:
-                comm = edge_tts.Communicate(spoken_txt, voice_name)
-                await comm.save(mp3_path)
-
-            loop = asyncio.new_event_loop()
+            played = False
             try:
-                loop.run_until_complete(_synth())
-            finally:
-                loop.close()
-            if not os.path.exists(mp3_path) or os.path.getsize(mp3_path) < 256:
-                return False
-            return self._play_mp3_mci(mp3_path, alias)
-        except Exception:
-            return False
+                import asyncio
+                import edge_tts  # type: ignore
 
-    def _play_online_multilingual_tts(self, text: str, lang_code: str) -> bool:
-        """Fallback native TTS in Bengali/Hindi/10 languages using translate_tts + built-in Windows winmm.dll."""
-        if os.name != "nt":
-            return False
-        chunks = _split_tts_chunks(_pronounce_for_tts(text, lang_code), max_len=165)
-        if not chunks:
-            return False
-        tl = lang_code if lang_code in BCP47_LOCALE else "en"
-        tmp_dir = tempfile.gettempdir()
-        for idx, chunk in enumerate(chunks):
-            if self._stop_event.is_set() or not self.enabled:
-                return True
-            mp3_path = os.path.join(tmp_dir, f"sd_tts_{os.getpid()}_{int(time.time() * 1000)}_{idx}.mp3")
-            alias = f"sdtts_{os.getpid()}_{idx}"
-            try:
-                q = urllib.parse.quote(chunk)
-                tts_url = f"https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl={tl}&q={q}"
-                req = urllib.request.Request(tts_url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=6) as resp:
-                    audio_bytes = resp.read()
-                if not audio_bytes or len(audio_bytes) < 256:
-                    return False
-                Path(mp3_path).write_bytes(audio_bytes)
-                if not self._play_mp3_mci(mp3_path, alias):
-                    return False
+                pair = EDGE_VOICES.get(lang_prefix, EDGE_VOICES["en"])
+                voice_name = pair[1] if gender == "Male" else pair[0]
+                spoken_txt = _pronounce_for_tts(primary_text, lang_prefix)
+                mp3_path = os.path.join(tempfile.gettempdir(), f"sd_edge_{os.getpid()}_{my_gen}.mp3")
+                loop = asyncio.new_event_loop()
+                try:
+                    loop.run_until_complete(edge_tts.Communicate(spoken_txt, voice_name).save(mp3_path))
+                finally:
+                    loop.close()
+                if my_gen == self._gen and os.path.exists(mp3_path) and os.path.getsize(mp3_path) >= 256:
+                    played = self._play_mp3_mci_poll(mp3_path, f"sdedge_{my_gen}", my_gen)
             except Exception:
-                return False
-        return True
+                played = False
 
-    def speak(self, message: str, english_fallback: str | None = None) -> None:
-        """Speak naturally aloud (Azure Neural edge-tts -> Google TTS -> Windows SAPI offline fallback)."""
-        if not self.enabled or not message.strip():
-            return
-        self.stop()
-        self._stop_event.clear()
+            if played or my_gen != self._gen or not self.enabled:
+                continue
 
-        lang_prefix = self.memory.language if self.memory.language in BCP47_LOCALE else "en"
-        primary_text = " ".join(message.split())[:420]
-        fallback_text = " ".join((english_fallback or message).split())[:320]
-        has_non_ascii = any(ord(ch) > 127 for ch in primary_text)
+            chunks = _split_tts_chunks(_pronounce_for_tts(primary_text, lang_prefix), max_len=165)
+            tl = lang_prefix if lang_prefix in BCP47_LOCALE else "en"
+            ok_google = bool(chunks)
+            for idx, chunk in enumerate(chunks):
+                if my_gen != self._gen or not self.enabled:
+                    ok_google = True
+                    break
+                mp3_path = os.path.join(tempfile.gettempdir(), f"sd_tts_{os.getpid()}_{my_gen}_{idx}.mp3")
+                try:
+                    q = urllib.parse.quote(chunk)
+                    tts_url = f"https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl={tl}&q={q}"
+                    req = urllib.request.Request(tts_url, headers={"User-Agent": "Mozilla/5.0"})
+                    with urllib.request.urlopen(req, timeout=6) as resp:
+                        audio_bytes = resp.read()
+                    if not audio_bytes or len(audio_bytes) < 256:
+                        ok_google = False
+                        break
+                    Path(mp3_path).write_bytes(audio_bytes)
+                    if not self._play_mp3_mci_poll(mp3_path, f"sdtts_{my_gen}_{idx}", my_gen):
+                        ok_google = False
+                        break
+                except Exception:
+                    ok_google = False
+                    break
 
-        gender = "Female"
-        rate = 0
-        pitch_pct = "+0%"
-        for key, _lbl, g, r in VOICE_PERSONAS:
-            if key == self.memory.voice_persona:
-                gender = g
-                rate = r
-                if key == "male_jarvis":
-                    pitch_pct = "-3%"
-                elif key == "male_calm":
-                    pitch_pct = "-1%"
-                elif key == "female_crisp":
-                    pitch_pct = "+2%"
-                break
+            if ok_google or my_gen != self._gen or not self.enabled:
+                continue
 
-        def _worker() -> None:
-            # 1. Crystal-clear Azure Neural human voice (Bengali Tanishaa/Bashkar, Hindi Swara/Madhur, etc.)
-            if self._play_edge_neural_tts(primary_text, lang_prefix, gender):
-                return
-            if self._stop_event.is_set() or not self.enabled:
-                return
-            # 2. Secondary native multilingual TTS via translate_tts
-            if self._play_online_multilingual_tts(primary_text, lang_prefix):
-                return
-            if self._stop_event.is_set() or not self.enabled:
-                return
-
-            # 2. Offline fallback via native Windows System.Speech
             ps_cmd = (
                 "Add-Type -AssemblyName System.Speech; "
                 "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
@@ -354,23 +330,134 @@ class WindowsVoiceGuide:
                 "  try { $s.SpeakSsml($ssml) } catch { $s.Speak($txt) } "
                 "}"
             )
-            with self._lock:
-                try:
-                    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                    env = os.environ.copy()
-                    env["SD_SPEAK_PRIMARY"] = primary_text
-                    env["SD_SPEAK_FALLBACK"] = fallback_text
-                    self._proc = subprocess.Popen(
-                        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        env=env,
-                        creationflags=flags,
-                    )
-                except Exception:
-                    self._proc = None
+            try:
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                env = os.environ.copy()
+                env["SD_SPEAK_PRIMARY"] = primary_text
+                env["SD_SPEAK_FALLBACK"] = fallback_text
+                p = subprocess.Popen(
+                    ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    env=env,
+                    creationflags=flags,
+                )
+                with self._cond:
+                    if self._gen != my_gen or not self.enabled:
+                        p.terminate()
+                        continue
+                    self._proc = p
+                p.wait()
+            except Exception:
+                pass
 
-        threading.Thread(target=_worker, daemon=True).start()
+    def _play_edge_neural_tts(self, text: str, lang_code: str, gender: str) -> bool:
+        """Synthesize & play via edge-tts + polled MCI (used directly in verification tests)."""
+        if os.name != "nt":
+            return False
+        try:
+            import asyncio
+            import edge_tts  # type: ignore
+
+            pair = EDGE_VOICES.get(lang_code, EDGE_VOICES["en"])
+            voice_name = pair[1] if gender == "Male" else pair[0]
+            spoken_txt = _pronounce_for_tts(text, lang_code)
+            mp3_path = os.path.join(tempfile.gettempdir(), f"sd_edge_chk_{os.getpid()}.mp3")
+            loop = asyncio.new_event_loop()
+            try:
+                loop.run_until_complete(edge_tts.Communicate(spoken_txt, voice_name).save(mp3_path))
+            finally:
+                loop.close()
+            if not os.path.exists(mp3_path) or os.path.getsize(mp3_path) < 256:
+                return False
+            return self._play_mp3_mci_poll(mp3_path, f"sdedge_chk_{os.getpid()}", self._gen)
+        except Exception:
+            return False
+
+    def speak(self, message: str, english_fallback: str | None = None) -> None:
+        """Speak cleanly through single serialized audio thread (never echoes/overlaps)."""
+        if not self.enabled or not message.strip():
+            return
+        lang_prefix = self.memory.language if self.memory.language in BCP47_LOCALE else "en"
+        primary_text = " ".join(message.split())[:420]
+        fallback_text = " ".join((english_fallback or message).split())[:320]
+        has_non_ascii = any(ord(ch) > 127 for ch in primary_text)
+
+        gender = "Female"
+        rate = 0
+        pitch_pct = "+0%"
+        for key, _lbl, g, r in VOICE_PERSONAS:
+            if key == self.memory.voice_persona:
+                gender = g
+                rate = r
+                if key == "male_jarvis":
+                    pitch_pct = "-3%"
+                elif key == "male_calm":
+                    pitch_pct = "-1%"
+                elif key == "female_crisp":
+                    pitch_pct = "+2%"
+                break
+
+        with self._cond:
+            self._gen += 1
+            if self._proc and self._proc.poll() is None:
+                try:
+                    self._proc.terminate()
+                except Exception:
+                    pass
+                self._proc = None
+            self._pending = (self._gen, primary_text, fallback_text, lang_prefix, gender, rate, pitch_pct, has_non_ascii)
+            self._cond.notify_all()
+
+
+def list_windows_input_devices() -> list[tuple[int, str]]:
+    """Return clean unique Windows microphone input devices as [(device_index, label), ...]."""
+    devices: list[tuple[int, str]] = [(-1, "System Default Microphone")]
+    try:
+        import sounddevice as sd
+
+        skip_words = ("stereo mix", "pc speaker", "sound mapper", "primary sound capture", "input ()", "speakers wave")
+        seen_names: set[str] = set()
+        for idx, dev in enumerate(sd.query_devices()):
+            if int(dev.get("max_input_channels", 0)) > 0:
+                name = str(dev.get("name", f"Microphone #{idx}")).replace("\r", " ").replace("\n", " ").strip()
+                low = name.lower()
+                if not name or any(sw in low for sw in skip_words):
+                    continue
+                if low not in seen_names:
+                    seen_names.add(low)
+                    devices.append((idx, name[:55]))
+    except Exception:
+        pass
+    return devices
+
+
+def test_windows_microphone(device_index: int = -1, duration_sec: float = 0.8) -> tuple[bool, float, str]:
+    """Sample selected Windows microphone and return (ok, peak_rms, status_message)."""
+    try:
+        import sounddevice as sd
+
+        dev_arg = None if device_index < 0 else int(device_index)
+        info = sd.query_devices(dev_arg, kind="input") if dev_arg is not None else sd.query_devices(kind="input")
+        sr_val = 16000
+        try:
+            sd.check_input_settings(device=dev_arg, samplerate=16000, channels=1, dtype="int16")
+        except Exception:
+            sr_val = int(float(info.get("default_samplerate", 44100)))
+
+        frames = max(1600, int(sr_val * duration_sec))
+        block = max(160, int(sr_val * 0.1))
+        peak_rms = 0.0
+        with sd.RawInputStream(device=dev_arg, samplerate=sr_val, channels=1, dtype="int16", blocksize=block) as stream:
+            steps = max(1, frames // block)
+            for _ in range(steps):
+                data, _ = stream.read(block)
+                peak_rms = max(peak_rms, _pcm16_rms(bytes(data)))
+        if peak_rms < 40.0:
+            return (True, peak_rms, f"Mic connected ({info.get('name', 'Mic')}), level low (RMS {peak_rms:.0f}). Speak near mic!")
+        return (True, peak_rms, f"Mic ready ({info.get('name', 'Mic')})! Signal RMS: {peak_rms:.0f}")
+    except Exception as exc:
+        return (False, 0.0, f"Mic error: {str(exc)[:110]}")
 
 
 def _pcm16_rms(pcm_bytes: bytes) -> float:
@@ -385,21 +472,22 @@ def _pcm16_rms(pcm_bytes: bytes) -> float:
     return math.sqrt(total / len(samples))
 
 
-def _record_mic_wav_vad(max_sec: float = 5.5) -> tuple[bool, bytes | str]:
-    """Capture 16kHz 16-bit mono WAV bytes with voice-activity detection (zero PyAudio required)."""
+def _record_mic_wav_vad(max_sec: float = 5.5, device_index: int = -1) -> tuple[bool, bytes | str]:
+    """Capture 16kHz 16-bit mono WAV bytes with voice-activity detection using chosen microphone."""
     try:
         import sounddevice as sd
 
+        dev_arg = None if device_index < 0 else int(device_index)
         target_sr = 16000
         try:
-            dev_info = sd.query_devices(kind="input")
+            dev_info = sd.query_devices(dev_arg, kind="input") if dev_arg is not None else sd.query_devices(kind="input")
             dev_sr = int(float(dev_info.get("default_samplerate", 16000)))
         except Exception:
             dev_sr = 16000
 
         use_sr = target_sr
         try:
-            sd.check_input_settings(samplerate=target_sr, channels=1, dtype="int16")
+            sd.check_input_settings(device=dev_arg, samplerate=target_sr, channels=1, dtype="int16")
         except Exception:
             use_sr = dev_sr
 
@@ -410,13 +498,18 @@ def _record_mic_wav_vad(max_sec: float = 5.5) -> tuple[bool, bytes | str]:
         silent_blocks = 0
         max_blocks = max(10, int(max_sec / block_dur))
 
-        with sd.RawInputStream(samplerate=use_sr, channels=1, dtype="int16", blocksize=block_frames) as stream:
+        ambient_samples: list[float] = []
+        speech_gate = 120.0
+        with sd.RawInputStream(device=dev_arg, samplerate=use_sr, channels=1, dtype="int16", blocksize=block_frames) as stream:
             for idx in range(max_blocks):
                 data, _overflow = stream.read(block_frames)
                 raw = bytes(data)
                 rms = _pcm16_rms(raw)
                 recorded_blocks.append(raw)
-                if rms >= 320.0:
+                if idx < 2:
+                    ambient_samples.append(rms)
+                    speech_gate = max(90.0, (sum(ambient_samples) / len(ambient_samples)) * 2.4)
+                if rms >= speech_gate:
                     heard_voice = True
                     silent_blocks = 0
                 elif heard_voice:
@@ -495,17 +588,16 @@ def _record_mic_wav_vad(max_sec: float = 5.5) -> tuple[bool, bytes | str]:
     return (False, "__TIMEOUT__")
 
 
-def listen_windows_voice_command(timeout_sec: int = 6, language: str = "en") -> tuple[bool, str]:
-    """Listen via Windows mic (supports Bengali/Hindi/10 languages via SpeechRecognition OR offline Windows Speech fallback)."""
+def listen_windows_voice_command(timeout_sec: int = 6, language: str = "en", device_index: int = -1) -> tuple[bool, str]:
+    """Listen via chosen Windows mic (or trigger fast local Web Speech popup for Bengali/Hindi/10 languages)."""
     if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         return (False, "Offscreen mode")
 
-    # 1. Try VAD audio capture + Google Speech Recognition for true Bengali/Hindi/multilingual understanding
     try:
         import io
         import speech_recognition as sr  # type: ignore
 
-        ok_cap, wav_or_err = _record_mic_wav_vad(max_sec=float(timeout_sec))
+        ok_cap, wav_or_err = _record_mic_wav_vad(max_sec=float(timeout_sec), device_index=device_index)
         if not ok_cap:
             return (False, str(wav_or_err))
 
@@ -528,9 +620,8 @@ def listen_windows_voice_command(timeout_sec: int = 6, language: str = "en") -> 
     except Exception:
         pass
 
-    # 2. Offline fallback via Windows System.Speech (only accept high-confidence English to stop random room noise!)
     if language != "en":
-        return (False, "বাংলা/আঞ্চলিক ভয়েস ইনপুটের জন্য 'Updates' থেকে রিস্টার্ট করুন বা নিচের 'Ask AI' বক্সে লিখে জিজ্ঞেস করুন।")
+        return (False, "__OPEN_WEB_VOICE__")
     ps_script = (
         "Add-Type -AssemblyName System.Speech; "
         "$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
@@ -553,7 +644,7 @@ def listen_windows_voice_command(timeout_sec: int = 6, language: str = "en") -> 
         "$rec.LoadGrammar($gChoices); "
         "try { $d = New-Object System.Speech.Recognition.DictationGrammar; $d.Name = 'SDDictation'; $rec.LoadGrammar($d) } catch {}; "
         f"$res = $rec.Recognize([TimeSpan]::FromSeconds({int(timeout_sec)})); "
-        "if ($res -and $res.Text -and $res.Grammar.Name -eq 'SDChoices' -and $res.Confidence -ge 0.72) { Write-Output ('HEARD:' + $res.Text) } else { Write-Output 'TIMEOUT' }"
+        "if ($res -and $res.Text -and $res.Grammar.Name -eq 'SDChoices' -and $res.Confidence -ge 0.62) { Write-Output ('HEARD:' + $res.Text) } else { Write-Output 'TIMEOUT' }"
     )
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)

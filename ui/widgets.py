@@ -25,7 +25,15 @@ from PyQt6.QtWidgets import (
 
 from core.classifier import format_bytes, format_timestamp
 from core.models import BackendType, CategoryStats, DuplicateGroup, FileCategory, FileItem
-from core.voice_assistant import SUPPORTED_LANGUAGES, VOICE_PERSONAS, AIBrainMemory, WindowsVoiceGuide, clean_spoken_name
+from core.voice_assistant import (
+    SUPPORTED_LANGUAGES,
+    VOICE_PERSONAS,
+    AIBrainMemory,
+    WindowsVoiceGuide,
+    clean_spoken_name,
+    list_windows_input_devices,
+    test_windows_microphone,
+)
 
 CATEGORY_COLORS = {
     FileCategory.PHOTOS: "#1A73E8",   # Primary Blue
@@ -917,6 +925,27 @@ class AISetupDialog(QDialog):
         v_row.addWidget(btn_test_v)
         lay.addLayout(v_row)
 
+        # Explicit Windows Microphone Selector & Signal Test
+        m_row = QHBoxLayout()
+        lbl_m = QLabel("Microphone:")
+        lbl_m.setStyleSheet("color: #0F172A; font-weight: 700;")
+        m_row.addWidget(lbl_m)
+        self.combo_mic = QComboBox()
+        for dev_idx, dev_name in list_windows_input_devices():
+            self.combo_mic.addItem(dev_name, dev_idx)
+        idx_m = max(0, self.combo_mic.findData(getattr(memory, "mic_device_index", -1)))
+        self.combo_mic.setCurrentIndex(idx_m)
+        btn_test_m = QPushButton("🎙️ Test Mic")
+        btn_test_m.setObjectName("SecondaryBtn")
+        btn_test_m.clicked.connect(self._test_mic)
+        m_row.addWidget(self.combo_mic, 1)
+        m_row.addWidget(btn_test_m)
+        lay.addLayout(m_row)
+
+        self.lbl_mic_status = QLabel("Select your PC/Headset mic above and click Test Mic to verify audio input.")
+        self.lbl_mic_status.setStyleSheet("color: #475569; font-size: 11px;")
+        lay.addWidget(self.lbl_mic_status)
+
         self.chk_ai = QCheckBox("Enable In-App Screen-Aware AI Voice Guidance && Brain Memory")
         self.chk_ai.setChecked(memory.ai_enabled)
         self.chk_ai.setStyleSheet("font-weight: 700; color: #0F172A;")
@@ -987,12 +1016,23 @@ class AISetupDialog(QDialog):
         )
         self.voice.speak(msg, english_fallback=fb)
 
+    def _test_mic(self) -> None:
+        dev_idx = int(self.combo_mic.currentData() if self.combo_mic.currentData() is not None else -1)
+        self.lbl_mic_status.setText("🎙️ Testing microphone for 1 second... Speak now!")
+        from PyQt6.QtWidgets import QApplication
+        QApplication.processEvents()
+        ok, _rms, msg = test_windows_microphone(device_index=dev_idx, duration_sec=0.8)
+        self.lbl_mic_status.setStyleSheet("color: #059669; font-size: 11px; font-weight: 700;" if ok else "color: #DC2626; font-size: 11px; font-weight: 700;")
+        self.lbl_mic_status.setText(msg)
+
     def _save(self) -> None:
         self.memory.user_name = self.inp_name.text().strip()
         self.memory.user_email = self.inp_email.text().strip()
         self.memory.signed_in = True
         self.memory.language = str(self.combo_lang.currentData() or "en")
         self.memory.voice_persona = str(self.combo_voice.currentData() or "female_warm")
+        if hasattr(self, "combo_mic") and self.combo_mic.currentData() is not None:
+            self.memory.mic_device_index = int(self.combo_mic.currentData())
         self.voice.set_enabled(self.chk_ai.isChecked())
         self.memory.save()
         self.accept()

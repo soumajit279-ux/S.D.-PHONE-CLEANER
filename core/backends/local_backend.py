@@ -31,6 +31,14 @@ SKIP_DIRS = {
     "scoop",
     "miniconda3",
     "anaconda3",
+    "intel",
+    "nvidia",
+    "amd",
+    "steam",
+    "steamlibrary",
+    "epic games",
+    "riot games",
+    "onedrivetemp",
     "node_modules",
     "site-packages",
     ".venv",
@@ -46,6 +54,12 @@ SKIP_DIRS = {
     "dist",
     "build",
     "target",
+}
+
+SKIP_ROOT_DRIVE_EXTS = {
+    ".dll", ".sys", ".mui", ".cat", ".etl", ".winmd", ".tlb", ".lib",
+    ".exp", ".obj", ".o", ".pdb", ".pyc", ".pyo", ".class", ".tmp",
+    ".lnk", ".lock", ".chk", ".dat", ".ini", ".cfg",
 }
 
 PERSONAL_SUBFOLDERS = ("Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music")
@@ -186,6 +200,9 @@ class LocalStorageBackend(StorageBackend):
         else:
             stack = [root]
 
+        norm_root = os.path.normpath(root)
+        is_root_drive = (len(norm_root) <= 3 and norm_root.endswith(("\\", ":")))
+
         while stack:
             if cancel_check and cancel_check():
                 break
@@ -197,11 +214,25 @@ class LocalStorageBackend(StorageBackend):
                             break
                         try:
                             if entry.is_dir(follow_symlinks=False):
-                                if entry.name.startswith(".") or entry.name.lower() in SKIP_DIRS:
+                                ename_low = entry.name.lower()
+                                if entry.name.startswith((".", "$")) or ename_low in SKIP_DIRS:
                                     continue
+                                if is_root_drive:
+                                    try:
+                                        attrs = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+                                        if attrs & 0x6:  # FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
+                                            continue
+                                    except OSError:
+                                        pass
                                 stack.append(entry.path)
                             elif entry.is_file(follow_symlinks=False):
                                 st = entry.stat(follow_symlinks=False)
+                                if is_root_drive:
+                                    if st.st_size < 1024:
+                                        continue
+                                    _, ext_chk = os.path.splitext(entry.name.lower())
+                                    if ext_chk in SKIP_ROOT_DRIVE_EXTS:
+                                        continue
                                 cat, ext = classify_extension(entry.name)
                                 item = FileItem(
                                     path=entry.path,
@@ -216,7 +247,7 @@ class LocalStorageBackend(StorageBackend):
                                 )
                                 files.append(item)
                                 scanned_count += 1
-                                if progress_cb and scanned_count % 50 == 0:
+                                if progress_cb and scanned_count % 250 == 0:
                                     progress_cb(f"Scanning: {entry.name}", scanned_count, 0)
                         except (PermissionError, OSError) as exc:
                             errors.append(f"Skipped {entry.path}: {exc}")

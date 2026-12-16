@@ -423,12 +423,58 @@ document.getElementById('multiPicker').addEventListener('change', e => handleFil
 """
 
 
-def build_portal_app() -> FastAPI:
+def build_portal_app(on_voice_query=None) -> FastAPI:
     api = FastAPI(title="S.D.PHONE CLEANER Portal")
 
     @api.get("/", response_class=HTMLResponse)
     def home() -> HTMLResponse:
         return HTMLResponse(ANDROID_PWA_HTML)
+
+    @api.get("/voice", response_class=HTMLResponse)
+    def voice_mic_page(lang: str = "bn-IN") -> HTMLResponse:
+        safe_lang = "".join(c for c in lang if c.isalnum() or c == "-") or "bn-IN"
+        html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"/><title>S.D. AI Voice Mic</title>
+<style>body{{font-family:Segoe UI,sans-serif;background:#061A40;color:#fff;text-align:center;padding:24px;}}
+.card{{background:#fff;color:#0F172A;border-radius:16px;padding:20px;max-width:420px;margin:auto;}}
+button{{background:#1A73E8;color:#fff;border:none;border-radius:10px;padding:12px 20px;font-weight:700;cursor:pointer;font-size:15px;}}
+#st{{margin:14px 0;font-weight:700;color:#0B57D0;}}#tx{{margin-top:8px;font-size:14px;color:#334155;}}</style></head>
+<body><div class="card"><h2>🎙️ S.D. AI Voice ({safe_lang})</h2>
+<p>Speak naturally in Bengali, Hindi, or English — this streams directly to your desktop app.</p>
+<button onclick="startMic()">🎙️ Listen Again</button>
+<div id="st">Starting microphone...</div><div id="tx"></div></div>
+<script>
+const lang = "{safe_lang}";
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function startMic() {{
+  if (!SR) {{ document.getElementById('st').textContent = 'Web Speech not supported in this browser.'; return; }}
+  const rec = new SR();
+  rec.lang = lang;
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+  document.getElementById('st').textContent = '🎙️ Listening (' + lang + ')... Speak now!';
+  rec.onresult = async (ev) => {{
+    const said = ev.results[0][0].transcript;
+    document.getElementById('tx').textContent = 'Heard: "' + said + '"';
+    document.getElementById('st').textContent = '✅ Sent to S.D.PHONE CLEANER!';
+    await fetch('/api/voice-query', {{
+      method: 'POST', headers: {{'Content-Type':'application/json'}},
+      body: JSON.stringify({{text: said}})
+    }});
+  }};
+  rec.onerror = (e) => {{ document.getElementById('st').textContent = 'Mic note: ' + e.error + ' — click Listen Again'; }};
+  rec.start();
+}}
+setTimeout(startMic, 250);
+</script></body></html>"""
+        return HTMLResponse(html)
+
+    @api.post("/api/voice-query")
+    async def post_voice_query(payload: dict) -> dict:
+        txt = str(payload.get("text", "")).strip()
+        if txt and on_voice_query is not None:
+            on_voice_query(txt)
+        return {"ok": bool(txt), "text": txt}
 
     @api.get("/manifest.json")
     def manifest() -> dict:
@@ -463,9 +509,10 @@ def build_portal_app() -> FastAPI:
 class PortalServerThread:
     """Runs the local FastAPI download/PWA portal in a background daemon thread."""
 
-    def __init__(self, host: str = "0.0.0.0", port: int = 8765) -> None:
+    def __init__(self, host: str = "0.0.0.0", port: int = 8765, on_voice_query=None) -> None:
         self.host = host
         self.port = port
+        self.on_voice_query = on_voice_query
         self._server: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
 
@@ -478,13 +525,17 @@ class PortalServerThread:
         return f"http://{get_local_lan_ip()}:{self.port}/"
 
     @property
+    def local_voice_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/voice"
+
+    @property
     def windows_download_url(self) -> str:
         return f"http://{get_local_lan_ip()}:{self.port}/download/windows"
 
     def start(self) -> str:
         if self.is_running:
             return self.url
-        app = build_portal_app()
+        app = build_portal_app(on_voice_query=self.on_voice_query)
         config = uvicorn.Config(app, host=self.host, port=self.port, log_level="warning")
         self._server = uvicorn.Server(config)
         self._thread = threading.Thread(target=self._server.run, daemon=True)

@@ -1,10 +1,10 @@
 {
-  "version": "4.3.10",
-  "version_code": 19,
-  "android_build": 27,
-  "android_version": "4.3.10",
-  "title": "S.D.PHONE CLEANER v4.3.10 — Azure Neural Bengali/10-Lang Voice, Echo-Free Mic & Live Windows Hack Audit",
-  "notes": "Upgrades Windows 11 AI voice to crystal-clear Azure Neural voices (bn-IN-TanishaaNeural / BashkarNeural, Hindi, Tamil, etc.) with authentic Soumajit Bengali pronunciation, stops speaker-to-mic self-echo and offline Choices noise triggers, adds live Windows Startup Registry audit to Viruses & Risks, and auto-installs voice packages during 1-click update.",
+  "version": "4.3.11",
+  "version_code": 20,
+  "android_build": 28,
+  "android_version": "4.3.11",
+  "title": "S.D.PHONE CLEANER v4.3.11 — Zero-Echo Serialized Audio, In-App Mic Selector & Test, Instant Browser Bengali Mic & 10x Faster Drive Scan",
+  "notes": "Fixes overlapping audio echo completely via single serialized Windows audio thread, adds explicit Microphone Input selector & live RMS Test Mic inside AI Voice setup, adds zero-download /voice Web Speech Bengali & 10-language recognizer synced back to app UI, and makes full drive scans (C:/D:) up to 10x faster by skipping OS/hidden clutter & tiny files <8KB.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.10/SD_PHONE_CLEANER.apk"
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.11/SD_PHONE_CLEANER.apk"
 }

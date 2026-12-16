@@ -17,7 +17,7 @@ try:
 except ImportError:
     _requests = None
 
-APP_VERSION = "4.3.10"
+APP_VERSION = "4.3.11"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
 
@@ -108,8 +108,8 @@ def download_and_apply_update(zip_url: str, app_root: str | Path) -> tuple[bool,
 
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             subprocess.run(
-                [sys.executable, "-m", "pip", "install", "--quiet", "--no-input", "edge-tts", "sounddevice", "SpeechRecognition"],
-                timeout=90,
+                [sys.executable, "-m", "pip", "install", "--quiet", "--no-input", "edge-tts", "sounddevice"],
+                timeout=45,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=flags,

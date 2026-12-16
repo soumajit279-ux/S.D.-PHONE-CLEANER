@@ -134,8 +134,9 @@ class CleanerEngine:
     ) -> tuple[list[DuplicateGroup], list[DuplicateGroup]]:
         # 1. Exact duplicate detection via size bucketing -> partial/full SHA-256
         by_size: dict[int, list[FileItem]] = defaultdict(list)
+        min_exact_bytes = 8192 if isinstance(backend, LocalStorageBackend) else 1
         for item in files:
-            if item.size_bytes > 0:
+            if item.size_bytes >= min_exact_bytes:
                 by_size[item.size_bytes].append(item)
 
         size_candidates = [grp for grp in by_size.values() if len(grp) >= 2]
