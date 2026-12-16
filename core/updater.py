@@ -17,7 +17,7 @@ try:
 except ImportError:
     _requests = None
 
-APP_VERSION = "4.3.9"
+APP_VERSION = "4.3.10"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
 
@@ -102,6 +102,20 @@ def download_and_apply_update(zip_url: str, app_root: str | Path) -> tuple[bool,
                 updated_count += 1
         if updated_count == 0:
             return False, "Update archive contained no matching files."
+        try:
+            import subprocess
+            import sys
+
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--quiet", "--no-input", "edge-tts", "sounddevice", "SpeechRecognition"],
+                timeout=90,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+        except Exception:
+            pass
         return True, f"Updated {updated_count} files successfully! Click Yes to restart the updated app."
     except Exception as exc:
         return False, f"Update error: {exc}"

@@ -50,6 +50,27 @@ BCP47_LOCALE = {
     "de": "de-DE",
 }
 
+EDGE_VOICES = {
+    "en": ("en-IN-NeerjaNeural", "en-IN-PrabhatNeural"),
+    "bn": ("bn-IN-TanishaaNeural", "bn-IN-BashkarNeural"),
+    "hi": ("hi-IN-SwaraNeural", "hi-IN-MadhurNeural"),
+    "ta": ("ta-IN-PallaviNeural", "ta-IN-ValluvarNeural"),
+    "te": ("te-IN-ShrutiNeural", "te-IN-MohanNeural"),
+    "mr": ("mr-IN-AarohiNeural", "mr-IN-ManoharNeural"),
+    "es": ("es-ES-ElviraNeural", "es-ES-AlvaroNeural"),
+    "ar": ("ar-SA-ZariyahNeural", "ar-SA-HamedNeural"),
+    "fr": ("fr-FR-DeniseNeural", "fr-FR-HenriNeural"),
+    "de": ("de-DE-KatjaNeural", "de-DE-ConradNeural"),
+}
+
+
+def _pronounce_for_tts(text: str, lang_code: str) -> str:
+    if lang_code == "bn":
+        text = re.sub(r"\bSoumajit\b", "সৌমজিৎ", text, flags=re.IGNORECASE)
+    elif lang_code == "hi":
+        text = re.sub(r"\bSoumajit\b", "सौमजीत", text, flags=re.IGNORECASE)
+    return text
+
 VOICE_PERSONAS = [
     ("female_warm", "Ananya (Female • Natural)", "Female", 0),
     ("male_jarvis", "JARVIS Core (Male • Balanced)", "Male", 0),
@@ -188,15 +209,69 @@ class WindowsVoiceGuide:
                     pass
                 self._active_alias = None
 
-    def _play_online_multilingual_tts(self, text: str, lang_code: str) -> bool:
-        """Speak natively in Bengali/Hindi/10 languages using Google TTS + built-in Windows winmm.dll."""
+    def _play_mp3_mci(self, mp3_path: str, alias: str) -> bool:
+        winmm = ctypes.windll.winmm
+        try:
+            if self._stop_event.is_set() or not self.enabled:
+                return True
+            with self._lock:
+                self._active_alias = alias
+            buf = ctypes.create_unicode_buffer(256)
+            rc = winmm.mciSendStringW(f'open "{mp3_path}" type mpegvideo alias {alias}', buf, 255, 0)
+            if rc != 0:
+                return False
+            winmm.mciSendStringW(f"play {alias} wait", None, 0, 0)
+            winmm.mciSendStringW(f"close {alias}", None, 0, 0)
+            return True
+        except Exception:
+            return False
+        finally:
+            with self._lock:
+                if self._active_alias == alias:
+                    self._active_alias = None
+            try:
+                if os.path.exists(mp3_path):
+                    os.remove(mp3_path)
+            except OSError:
+                pass
+
+    def _play_edge_neural_tts(self, text: str, lang_code: str, gender: str) -> bool:
+        """Primary studio-grade human neural voice via edge-tts (bn-IN-TanishaaNeural / BashkarNeural, etc.)."""
         if os.name != "nt":
             return False
-        chunks = _split_tts_chunks(text, max_len=165)
+        try:
+            import asyncio
+            import edge_tts  # type: ignore
+
+            pair = EDGE_VOICES.get(lang_code, EDGE_VOICES["en"])
+            voice_name = pair[1] if gender == "Male" else pair[0]
+            spoken_txt = _pronounce_for_tts(text, lang_code)
+            mp3_path = os.path.join(tempfile.gettempdir(), f"sd_edge_{os.getpid()}_{int(time.time() * 1000)}.mp3")
+            alias = f"sdedge_{os.getpid()}"
+
+            async def _synth() -> None:
+                comm = edge_tts.Communicate(spoken_txt, voice_name)
+                await comm.save(mp3_path)
+
+            loop = asyncio.new_event_loop()
+            try:
+                loop.run_until_complete(_synth())
+            finally:
+                loop.close()
+            if not os.path.exists(mp3_path) or os.path.getsize(mp3_path) < 256:
+                return False
+            return self._play_mp3_mci(mp3_path, alias)
+        except Exception:
+            return False
+
+    def _play_online_multilingual_tts(self, text: str, lang_code: str) -> bool:
+        """Fallback native TTS in Bengali/Hindi/10 languages using translate_tts + built-in Windows winmm.dll."""
+        if os.name != "nt":
+            return False
+        chunks = _split_tts_chunks(_pronounce_for_tts(text, lang_code), max_len=165)
         if not chunks:
             return False
         tl = lang_code if lang_code in BCP47_LOCALE else "en"
-        winmm = ctypes.windll.winmm
         tmp_dir = tempfile.gettempdir()
         for idx, chunk in enumerate(chunks):
             if self._stop_event.is_set() or not self.enabled:
@@ -212,31 +287,14 @@ class WindowsVoiceGuide:
                 if not audio_bytes or len(audio_bytes) < 256:
                     return False
                 Path(mp3_path).write_bytes(audio_bytes)
-                if self._stop_event.is_set():
-                    return True
-                with self._lock:
-                    self._active_alias = alias
-                buf = ctypes.create_unicode_buffer(256)
-                rc = winmm.mciSendStringW(f'open "{mp3_path}" type mpegvideo alias {alias}', buf, 255, 0)
-                if rc != 0:
+                if not self._play_mp3_mci(mp3_path, alias):
                     return False
-                winmm.mciSendStringW(f"play {alias} wait", None, 0, 0)
-                winmm.mciSendStringW(f"close {alias}", None, 0, 0)
             except Exception:
                 return False
-            finally:
-                with self._lock:
-                    if self._active_alias == alias:
-                        self._active_alias = None
-                try:
-                    if os.path.exists(mp3_path):
-                        os.remove(mp3_path)
-                except OSError:
-                    pass
         return True
 
     def speak(self, message: str, english_fallback: str | None = None) -> None:
-        """Speak naturally aloud without clipping/funny pitches (native Bengali/multilingual online + SAPI offline fallback)."""
+        """Speak naturally aloud (Azure Neural edge-tts -> Google TTS -> Windows SAPI offline fallback)."""
         if not self.enabled or not message.strip():
             return
         self.stop()
@@ -263,7 +321,12 @@ class WindowsVoiceGuide:
                 break
 
         def _worker() -> None:
-            # 1. Try authentic native TTS in the selected language (speaks real Bangla/Hindi/etc.)
+            # 1. Crystal-clear Azure Neural human voice (Bengali Tanishaa/Bashkar, Hindi Swara/Madhur, etc.)
+            if self._play_edge_neural_tts(primary_text, lang_prefix, gender):
+                return
+            if self._stop_event.is_set() or not self.enabled:
+                return
+            # 2. Secondary native multilingual TTS via translate_tts
             if self._play_online_multilingual_tts(primary_text, lang_prefix):
                 return
             if self._stop_event.is_set() or not self.enabled:
@@ -353,7 +416,7 @@ def _record_mic_wav_vad(max_sec: float = 5.5) -> tuple[bool, bytes | str]:
                 raw = bytes(data)
                 rms = _pcm16_rms(raw)
                 recorded_blocks.append(raw)
-                if rms >= 240.0:
+                if rms >= 320.0:
                     heard_voice = True
                     silent_blocks = 0
                 elif heard_voice:
@@ -465,7 +528,9 @@ def listen_windows_voice_command(timeout_sec: int = 6, language: str = "en") -> 
     except Exception:
         pass
 
-    # 2. Zero-dependency offline fallback via Windows System.Speech (requires high clarity so TV noise doesn't trigger)
+    # 2. Offline fallback via Windows System.Speech (only accept high-confidence English to stop random room noise!)
+    if language != "en":
+        return (False, "বাংলা/আঞ্চলিক ভয়েস ইনপুটের জন্য 'Updates' থেকে রিস্টার্ট করুন বা নিচের 'Ask AI' বক্সে লিখে জিজ্ঞেস করুন।")
     ps_script = (
         "Add-Type -AssemblyName System.Speech; "
         "$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
@@ -483,9 +548,12 @@ def listen_windows_voice_command(timeout_sec: int = 6, language: str = "en") -> 
         "'speak bengali','speak in bengali','speak english','speak hindi',"
         "'can you hear me','hello jarvis','weather today','latest news'); "
         "$gb = New-Object System.Speech.Recognition.GrammarBuilder($choices); "
-        "$rec.LoadGrammar((New-Object System.Speech.Recognition.Grammar($gb))); "
+        "$gChoices = New-Object System.Speech.Recognition.Grammar($gb); "
+        "$gChoices.Name = 'SDChoices'; "
+        "$rec.LoadGrammar($gChoices); "
+        "try { $d = New-Object System.Speech.Recognition.DictationGrammar; $d.Name = 'SDDictation'; $rec.LoadGrammar($d) } catch {}; "
         f"$res = $rec.Recognize([TimeSpan]::FromSeconds({int(timeout_sec)})); "
-        "if ($res -and $res.Text -and $res.Confidence -ge 0.48) { Write-Output ('HEARD:' + $res.Text) } else { Write-Output 'TIMEOUT' }"
+        "if ($res -and $res.Text -and $res.Grammar.Name -eq 'SDChoices' -and $res.Confidence -ge 0.72) { Write-Output ('HEARD:' + $res.Text) } else { Write-Output 'TIMEOUT' }"
     )
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)

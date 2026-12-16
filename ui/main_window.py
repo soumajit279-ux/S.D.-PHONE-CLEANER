@@ -1062,20 +1062,58 @@ class MainWindow(QMainWindow):
 
     def run_risk_file_scan(self) -> None:
         self._refresh_pc_metrics()
-        if not self.current_scan:
-            QMessageBox.information(self, "Risk Scan", "Please run 'Scan Storage' first so we can check installers and suspicious files.")
-            return
-        risky_exts = {".apk", ".xapk", ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".scr"}
-        flagged = [f for f in self.current_scan.files if f.extension in risky_exts]
-        if not flagged:
-            QMessageBox.information(self, "Viruses & Risk Scan", "No unverified APKs, installers, or script executables found in the scanned folder.")
-            return
-        preview = "\n".join(f"• [{f.extension}] {f.name} ({format_bytes(f.size_bytes)})" for f in flagged[:15])
-        more = f"\n...and {len(flagged) - 15} more." if len(flagged) > 15 else ""
+        startup_entries: list[str] = []
+        suspicious_startup: list[str] = []
+        try:
+            import winreg
+
+            for root_h, hive_lbl in ((winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")):
+                for sub in (
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
+                ):
+                    try:
+                        with winreg.OpenKey(root_h, sub) as k:
+                            for i in range(winreg.QueryInfoKey(k)[1]):
+                                name, val, _ = winreg.EnumValue(k, i)
+                                v_str = str(val)
+                                line = f"• [{hive_lbl}] {name}: {v_str[:90]}"
+                                startup_entries.append(line)
+                                v_low = v_str.lower()
+                                if any(tok in v_low for tok in ("\\temp\\", "powershell", "wscript", "mshta", ".vbs", ".ps1", ".bat")):
+                                    suspicious_startup.append(line)
+                    except OSError:
+                        pass
+        except Exception:
+            pass
+
+        flagged = []
+        if self.current_scan:
+            risky_exts = {".apk", ".xapk", ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".scr"}
+            flagged = [f for f in self.current_scan.files if f.extension.lower() in risky_exts]
+
+        sections = [
+            f"Windows Startup Entries Checked: {len(startup_entries)} ({len(suspicious_startup)} suspicious script/temp path(s))"
+        ]
+        if suspicious_startup:
+            sections.append("⚠️ Review Startup Scripts:\n" + "\n".join(suspicious_startup[:8]))
+        elif startup_entries:
+            sections.append("✅ Startup Run entries clean:\n" + "\n".join(startup_entries[:6]))
+
+        if self.current_scan:
+            if flagged:
+                preview = "\n".join(f"• [{f.extension}] {f.name} ({format_bytes(f.size_bytes)})" for f in flagged[:12])
+                more = f"\n...and {len(flagged) - 12} more." if len(flagged) > 12 else ""
+                sections.append(f"Scanned Installer/Script Files ({len(flagged)}):\n{preview}{more}")
+            else:
+                sections.append("✅ No unverified APKs, installers, or script executables found in scanned folder.")
+        else:
+            sections.append("💡 Tip: Click 'Scan Storage' or 'Sample Phone' to also audit APK/EXE files in folders.")
+
         QMessageBox.information(
             self,
-            f"Viruses & Risk Scan — {len(flagged)} Installer/Script File(s) Found",
-            f"Review these executable/APK files carefully:\n\n{preview}{more}",
+            f"Viruses, Hack & Risk Audit — {len(flagged) + len(suspicious_startup)} Flag(s)",
+            "\n\n".join(sections),
         )
 
     def check_for_updates(self, silent: bool = True) -> None:
@@ -1170,6 +1208,8 @@ class MainWindow(QMainWindow):
     def start_voice_command_listen(self) -> None:
         if getattr(self, "listen_worker", None) and self.listen_worker.isRunning():
             return
+        # Always stop any playing AI voice first so laptop mic never picks up its own speaker!
+        self.voice_guide.stop()
         self.lbl_ai_advice.setText(f"🎙️ Listening ({self.ai_memory.language.upper()})... Speak clearly now.")
         self.listen_worker = VoiceListenWorker(language=self.ai_memory.language)
         self.listen_worker.heard.connect(self._on_voice_command_heard)

@@ -8,3 +8,5 @@ uvicorn>=0.30.0
 qrcode>=7.4.2
 requests>=2.31.0
 sounddevice>=0.4.6
+edge-tts>=7.0.0
+SpeechRecognition>=3.10.0
