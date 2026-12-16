@@ -260,6 +260,134 @@ fun LiveTechBackground(modifier: Modifier = Modifier) {
     }
 }
 
+private fun describeMediaSource(item: PhoneItem, langCode: String): String {
+    val p = item.relPath.lowercase()
+    val n = item.name.lowercase()
+    val s = item.socialSource
+    return when {
+        s.isNotBlank() -> if (langCode == "bn") "$s থেকে পাওয়া" else "from $s"
+        "screenrecord" in p || "screen_record" in n || "recorder" in n -> if (langCode == "bn") "স্ক্রিন রেকর্ডিং" else "screen recording"
+        "screenshot" in p || "screenshot" in n -> if (langCode == "bn") "স্ক্রিনশট" else "screenshot"
+        "call" in p || "call" in n -> if (langCode == "bn") "কল রেকর্ডিং" else "call recording"
+        "camera" in p || "dcim" in p -> if (langCode == "bn") "ক্যামেরায় রেকর্ড বা তোলা" else "camera capture"
+        "download" in p -> if (langCode == "bn") "ডাউনলোড ফোল্ডার" else "Downloads folder"
+        "music" in p || "song" in n -> if (langCode == "bn") "মিউজিক ও গান" else "Music folder"
+        "record" in p || "voice" in n -> if (langCode == "bn") "ভয়েস রেকর্ডিং" else "voice recording"
+        item.relPath.isNotBlank() -> item.relPath.removeSuffix("/").substringAfterLast('/', item.relPath)
+        else -> if (langCode == "bn") "ফোন স্টোরেজ" else "phone storage"
+    }
+}
+
+private fun buildCategoryDetailReply(cat: String, items: List<PhoneItem>, langCode: String): String {
+    val filtered = items.filter { it.category == cat }.sortedByDescending { it.sizeBytes }
+    val totalSz = formatBytes(filtered.sumOf { it.sizeBytes })
+    val bnCat = when (cat) {
+        "Videos" -> "ভিডিও"
+        "Audio" -> "অডিও"
+        "Photos" -> "ফটো"
+        "APKs" -> "APK ফাইল"
+        else -> "ফাইল"
+    }
+    if (filtered.isEmpty()) {
+        return if (langCode == "bn") "আপনার ফোনে এখন কোনো $bnCat পাওয়া যায়নি।"
+        else "No $cat files were found in scanned storage."
+    }
+    val top1 = filtered[0]
+    val top2 = filtered.getOrNull(1)
+    val topNames = filtered.take(3).joinToString(", ") { "${it.name} (${formatBytes(it.sizeBytes)})" }
+    val src1 = describeMediaSource(top1, langCode)
+    val src2 = if (top2 != null) describeMediaSource(top2, langCode) else ""
+    val extraAudioBn = if (top2 != null) " এর পর আছে ${top2.name} (${formatBytes(top2.sizeBytes)}, $src2)।" else ""
+    val extraVideoBn = if (top2 != null) " দ্বিতীয় বড় ভিডিও ${top2.name} (${formatBytes(top2.sizeBytes)}, $src2)।" else ""
+    val waCnt = filtered.count { it.socialSource == "WhatsApp" }
+    val camCnt = filtered.count { "camera" in it.relPath.lowercase() || "dcim" in it.relPath.lowercase() }
+    return if (langCode == "bn") {
+        when (cat) {
+            "Audio" -> "মোট ${filtered.size}টি অডিও রয়েছে ($totalSz)। সবচেয়ে বেশি জায়গা নিয়েছে ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।$extraAudioBn অডিওগুলো: $topNames।"
+            "Videos" -> "মোট ${filtered.size}টি ভিডিও রয়েছে ($totalSz)। সবচেয়ে বেশি জায়গা খাচ্ছে ${top1.name} (${formatBytes(top1.sizeBytes)}), যেটি $src1।$extraVideoBn"
+            "Photos" -> "মোট ${filtered.size}টি ফটো রয়েছে ($totalSz), যার মধ্যে ক্যামেরা $camCntটি ও WhatsApp $waCntটি। সবচেয়ে বড় ছবি হলো ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।"
+            "APKs" -> "মোট ${filtered.size}টি APK ইনস্টলার ফাইল রয়েছে ($totalSz)—যেমন $topNames। প্রয়োজন না হলে পুরনো APK মুছে জায়গা খালি করতে পারেন।"
+            else -> "মোট ${filtered.size}টি $bnCat পাওয়া গেছে ($totalSz)। সবচেয়ে বড় ফাইল ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।"
+        }
+    } else {
+        when (cat) {
+            "Audio" -> "You have ${filtered.size} audio file(s) ($totalSz). Largest is ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1). Top files: $topNames."
+            "Videos" -> "You have ${filtered.size} video(s) ($totalSz). Largest is ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)."
+            "Photos" -> "You have ${filtered.size} photo(s) ($totalSz; Camera: $camCnt, WhatsApp: $waCnt). Largest is ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)."
+            "APKs" -> "Found ${filtered.size} APK installer(s) totaling $totalSz: $topNames."
+            else -> "Found ${filtered.size} $cat file(s) ($totalSz). Largest: ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)."
+        }
+    }
+}
+
+private fun buildAppsSummaryReply(apps: List<InstalledAppInfo>, langCode: String): String {
+    val userApps = apps.filter { !it.isSystem }.sortedByDescending { it.approxSizeBytes }
+    val sysCount = apps.count { it.isSystem }
+    val topNames = userApps.take(4).joinToString(", ") { it.appName }
+    val biggest = userApps.firstOrNull()
+    val bigStr = if (biggest != null && biggest.approxSizeBytes > 0L) {
+        if (langCode == "bn") " সবচেয়ে বড় অ্যাপ হলো ${biggest.appName} (${formatBytes(biggest.approxSizeBytes)})।"
+        else " Largest app is ${biggest.appName} (${formatBytes(biggest.approxSizeBytes)})."
+    } else ""
+    return if (langCode == "bn") {
+        "আপনার ফোনে মোট ${userApps.size}টি ইউজার অ্যাপ এবং ${sysCount}টি সিস্টেম অ্যাপ রয়েছে—যেমন $topNames।$bigStr অ্যাপ তালিকা খুলে দিয়েছি।"
+    } else {
+        "You have ${userApps.size} user apps and ${sysCount} system apps installed, including $topNames.$bigStr Opening App Manager."
+    }
+}
+
+private fun buildSpaceBreakdownReply(
+    items: List<PhoneItem>,
+    dups: List<DuplicateGroup>,
+    space: DeviceSpaceInfo,
+    langCode: String
+): String {
+    val used = formatBytes(space.usedBytes)
+    val free = formatBytes(space.freeBytes)
+    val vidB = items.filter { it.category == "Videos" }.sumOf { it.sizeBytes }
+    val phoB = items.filter { it.category == "Photos" }.sumOf { it.sizeBytes }
+    val apkB = items.filter { it.category == "APKs" }.sumOf { it.sizeBytes }
+    val audB = items.filter { it.category == "Audio" }.sumOf { it.sizeBytes }
+    val docB = items.filter { it.category !in listOf("Photos", "Videos", "APKs", "Audio") }.sumOf { it.sizeBytes }
+    val labelsBn = listOf(
+        "ভিডিও" to vidB,
+        "ফটো" to phoB,
+        "বড় ফাইল ও ডকুমেন্ট" to docB,
+        "APK ফাইল" to apkB,
+        "অডিও" to audB
+    ).filter { it.second > 0L }.sortedByDescending { it.second }
+    val labelsEn = listOf(
+        "Videos" to vidB,
+        "Photos" to phoB,
+        "Documents and large files" to docB,
+        "APK files" to apkB,
+        "Audio" to audB
+    ).filter { it.second > 0L }.sortedByDescending { it.second }
+    val scannedTotal = items.sumOf { it.sizeBytes }
+    val otherSys = (space.usedBytes - scannedTotal).coerceAtLeast(0L)
+    val dupRec = dups.sumOf { it.reclaimableBytes }
+    val topItem = items.maxByOrNull { it.sizeBytes }
+    if (langCode == "bn") {
+        if (labelsBn.isEmpty()) {
+            return "আপনার ফোনে মোট $used জায়গা ব্যবহৃত হচ্ছে ও $free ফাঁকা রয়েছে। বড় অ্যাপ, সিস্টেম ফাইল বা WhatsApp ফোল্ডারগুলো দেখলে সহজে খালি করা যাবে।"
+        }
+        val top1 = labelsBn[0]
+        val sec = if (labelsBn.size > 1) " এবং ${labelsBn[1].first} (${formatBytes(labelsBn[1].second)})" else ""
+        val bigF = if (topItem != null) " সবচেয়ে বড় ফাইল হলো ${topItem.name} (${formatBytes(topItem.sizeBytes)})।" else ""
+        val dupNote = if (dupRec > 0L) " ডুপ্লিকেট মুছলে ${formatBytes(dupRec)} খালি হবে।" else ""
+        val appNote = if (otherSys > 500_000_000L) " এছাড়া ইনস্টল করা অ্যাপ ও সিস্টেমে প্রায় ${formatBytes(otherSys)} রয়েছে।" else ""
+        return "আপনার ফোনে মোট $used জায়গা ভর্তি। ফাইলের মধ্যে সবচেয়ে বেশি জায়গা নিয়েছে ${top1.first} (${formatBytes(top1.second)})$sec।$bigF$appNote$dupNote এখন $free ফাঁকা আছে।"
+    }
+    if (labelsEn.isEmpty()) {
+        return "Your phone is currently using $used with $free free. Installed apps and system storage are using most of it right now."
+    }
+    val top1 = labelsEn[0]
+    val sec = if (labelsEn.size > 1) " and ${labelsEn[1].first} (${formatBytes(labelsEn[1].second)})" else ""
+    val bigF = if (topItem != null) " Your biggest file is ${topItem.name} (${formatBytes(topItem.sizeBytes)})." else ""
+    val dupNote = if (dupRec > 0L) " Duplicates can free ${formatBytes(dupRec)}." else ""
+    return "You're using $used total with $free free. Most media space is taken by ${top1.first} (${formatBytes(top1.second)})$sec.$bigF$dupNote"
+}
+
 @Composable
 fun SDPhoneCleanerApp() {
     val context = LocalContext.current
@@ -585,132 +713,6 @@ fun SDPhoneCleanerApp() {
     var speakCategoryAfterScan by remember { mutableStateOf<String?>(null) }
     var cachedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var micConsecutiveErrors by remember { mutableStateOf(0) }
-
-    fun describeMediaSource(item: PhoneItem, langCode: String): String {
-        val p = item.relPath.lowercase()
-        val n = item.name.lowercase()
-        val s = item.socialSource
-        return when {
-            s.isNotBlank() -> if (langCode == "bn") "$s থেকে পাওয়া" else "from $s"
-            "screenrecord" in p || "screen_record" in n || "recorder" in n -> if (langCode == "bn") "স্ক্রিন রেকর্ডিং" else "screen recording"
-            "screenshot" in p || "screenshot" in n -> if (langCode == "bn") "স্ক্রিনশট" else "screenshot"
-            "call" in p || "call" in n -> if (langCode == "bn") "কল রেকর্ডিং" else "call recording"
-            "camera" in p || "dcim" in p -> if (langCode == "bn") "ক্যামেরায় রেকর্ড বা তোলা" else "camera capture"
-            "download" in p -> if (langCode == "bn") "ডাউনলোড ফোল্ডার" else "Downloads folder"
-            "music" in p || "song" in n -> if (langCode == "bn") "মিউজিক ও গান" else "Music folder"
-            "record" in p || "voice" in n -> if (langCode == "bn") "ভয়েস রেকর্ডিং" else "voice recording"
-            item.relPath.isNotBlank() -> item.relPath.trimEnd('/').substringAfterLast('/', item.relPath)
-            else -> if (langCode == "bn") "ফোন স্টোরেজ" else "phone storage"
-        }
-    }
-
-    fun buildCategoryDetailReply(cat: String, items: List<PhoneItem>, langCode: String): String {
-        val filtered = items.filter { it.category == cat }.sortedByDescending { it.sizeBytes }
-        val totalSz = formatBytes(filtered.sumOf { it.sizeBytes })
-        val bnCat = when (cat) {
-            "Videos" -> "ভিডিও"
-            "Audio" -> "অডিও"
-            "Photos" -> "ফটো"
-            "APKs" -> "APK ফাইল"
-            else -> "ফাইল"
-        }
-        if (filtered.isEmpty()) {
-            return if (langCode == "bn") "আপনার ফোনে এখন কোনো $bnCat পাওয়া যায়নি।"
-            else "No $cat files were found in scanned storage."
-        }
-        val top1 = filtered[0]
-        val top2 = filtered.getOrNull(1)
-        val topNames = filtered.take(3).joinToString(", ") { "${it.name} (${formatBytes(it.sizeBytes)})" }
-        val src1 = describeMediaSource(top1, langCode)
-        val src2 = if (top2 != null) describeMediaSource(top2, langCode) else ""
-        val waCnt = filtered.count { it.socialSource == "WhatsApp" }
-        val camCnt = filtered.count { "camera" in it.relPath.lowercase() || "dcim" in it.relPath.lowercase() }
-        return if (langCode == "bn") {
-            when (cat) {
-                "Audio" -> "মোট ${filtered.size}টি অডিও রয়েছে ($totalSz)। সবচেয়ে বেশি জায়গা নিয়েছে ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।${if (top2 != null) " এর পর আছে ${top2.name} (${formatBytes(top2.sizeBytes)}, $src2)।" else ""} অডিওগুলো: $topNames।"
-                "Videos" -> "মোট ${filtered.size}টি ভিডিও রয়েছে ($totalSz)। সবচেয়ে বেশি জায়গা খাচ্ছে ${top1.name} (${formatBytes(top1.sizeBytes)}), যেটি $src1।${if (top2 != null) " দ্বিতীয় বড় ভিডিও ${top2.name} (${formatBytes(top2.sizeBytes)}, $src2)।" else ""}"
-                "Photos" -> "মোট ${filtered.size}টি ফটো রয়েছে ($totalSz), যার মধ্যে ক্যামেরা $camCntটি ও WhatsApp $waCntটি। সবচেয়ে বড় ছবি হলো ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।"
-                "APKs" -> "মোট ${filtered.size}টি APK ইনস্টলার ফাইল রয়েছে ($totalSz)—যেমন $topNames। প্রয়োজন না হলে পুরনো APK মুছে জায়গা খালি করতে পারেন।"
-                else -> "মোট ${filtered.size}টি $bnCat পাওয়া গেছে ($totalSz)। সবচেয়ে বড় ফাইল ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।"
-            }
-        } else {
-            when (cat) {
-                "Audio" -> "You have ${filtered.size} audio file(s) ($totalSz). Largest is ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1). Top files: $topNames."
-                "Videos" -> "You have ${filtered.size} video(s) ($totalSz). Largest is ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)."
-                "Photos" -> "You have ${filtered.size} photo(s) ($totalSz; Camera: $camCnt, WhatsApp: $waCnt). Largest is ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)."
-                "APKs" -> "Found ${filtered.size} APK installer(s) totaling $totalSz: $topNames."
-                else -> "Found ${filtered.size} $cat file(s) ($totalSz). Largest: ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)."
-            }
-        }
-    }
-
-    fun buildAppsSummaryReply(apps: List<InstalledAppInfo>, langCode: String): String {
-        val userApps = apps.filter { !it.isSystem }.sortedByDescending { it.approxSizeBytes }
-        val sysCount = apps.count { it.isSystem }
-        val topNames = userApps.take(4).joinToString(", ") { it.appName }
-        val biggest = userApps.firstOrNull()
-        val bigStr = if (biggest != null && biggest.approxSizeBytes > 0L) {
-            if (langCode == "bn") " সবচেয়ে বড় অ্যাপ হলো ${biggest.appName} (${formatBytes(biggest.approxSizeBytes)})।"
-            else " Largest app is ${biggest.appName} (${formatBytes(biggest.approxSizeBytes)})."
-        } else ""
-        return if (langCode == "bn") {
-            "আপনার ফোনে মোট ${userApps.size}টি ইউজার অ্যাপ এবং ${sysCount}টি সিস্টেম অ্যাপ রয়েছে—যেমন $topNames।$bigStr অ্যাপ তালিকা খুলে দিয়েছি।"
-        } else {
-            "You have ${userApps.size} user apps and ${sysCount} system apps installed, including $topNames.$bigStr Opening App Manager."
-        }
-    }
-
-    fun buildSpaceBreakdownReply(
-        items: List<PhoneItem>,
-        dups: List<DuplicateGroup>,
-        space: DeviceSpaceInfo,
-        langCode: String
-    ): String {
-        val used = formatBytes(space.usedBytes)
-        val free = formatBytes(space.freeBytes)
-        val vidB = items.filter { it.category == "Videos" }.sumOf { it.sizeBytes }
-        val phoB = items.filter { it.category == "Photos" }.sumOf { it.sizeBytes }
-        val apkB = items.filter { it.category == "APKs" }.sumOf { it.sizeBytes }
-        val audB = items.filter { it.category == "Audio" }.sumOf { it.sizeBytes }
-        val docB = items.filter { it.category !in listOf("Photos", "Videos", "APKs", "Audio") }.sumOf { it.sizeBytes }
-        val labelsBn = listOf(
-            "ভিডিও" to vidB,
-            "ফটো" to phoB,
-            "বড় ফাইল ও ডকুমেন্ট" to docB,
-            "APK ফাইল" to apkB,
-            "অডিও" to audB
-        ).filter { it.second > 0L }.sortedByDescending { it.second }
-        val labelsEn = listOf(
-            "Videos" to vidB,
-            "Photos" to phoB,
-            "Documents and large files" to docB,
-            "APK files" to apkB,
-            "Audio" to audB
-        ).filter { it.second > 0L }.sortedByDescending { it.second }
-        val scannedTotal = items.sumOf { it.sizeBytes }
-        val otherSys = (space.usedBytes - scannedTotal).coerceAtLeast(0L)
-        val dupRec = dups.sumOf { it.reclaimableBytes }
-        val topItem = items.maxByOrNull { it.sizeBytes }
-        if (langCode == "bn") {
-            if (labelsBn.isEmpty()) {
-                return "আপনার ফোনে মোট $used জায়গা ব্যবহৃত হচ্ছে ও $free ফাঁকা রয়েছে। বড় অ্যাপ, সিস্টেম ফাইল বা WhatsApp ফোল্ডারগুলো দেখলে সহজে খালি করা যাবে।"
-            }
-            val top1 = labelsBn[0]
-            val sec = if (labelsBn.size > 1) " এবং ${labelsBn[1].first} (${formatBytes(labelsBn[1].second)})" else ""
-            val bigF = if (topItem != null) " সবচেয়ে বড় ফাইল হলো ${topItem.name} (${formatBytes(topItem.sizeBytes)})।" else ""
-            val dupNote = if (dupRec > 0L) " ডুপ্লিকেট মুছলে ${formatBytes(dupRec)} খালি হবে।" else ""
-            val appNote = if (otherSys > 500_000_000L) " এছাড়া ইনস্টল করা অ্যাপ ও সিস্টেমে প্রায় ${formatBytes(otherSys)} রয়েছে।" else ""
-            return "আপনার ফোনে মোট $used জায়গা ভর্তি। ফাইলের মধ্যে সবচেয়ে বেশি জায়গা নিয়েছে ${top1.first} (${formatBytes(top1.second)})$sec।$bigF$appNote$dupNote এখন $free ফাঁকা আছে।"
-        }
-        if (labelsEn.isEmpty()) {
-            return "Your phone is currently using $used with $free free. Installed apps and system storage are using most of it right now."
-        }
-        val top1 = labelsEn[0]
-        val sec = if (labelsEn.size > 1) " and ${labelsEn[1].first} (${formatBytes(labelsEn[1].second)})" else ""
-        val bigF = if (topItem != null) " Your biggest file is ${topItem.name} (${formatBytes(topItem.sizeBytes)})." else ""
-        val dupNote = if (dupRec > 0L) " Duplicates can free ${formatBytes(dupRec)}." else ""
-        return "You're using $used total with $free free. Most media space is taken by ${top1.first} (${formatBytes(top1.second)})$sec.$bigF$dupNote"
-    }
 
     val speechRecognizer = remember {
         try {
@@ -1212,7 +1214,7 @@ fun SDPhoneCleanerApp() {
 
     LaunchedEffect(Unit) {
         backupItems = loadBackupVaultItems(context)
-        scope.launch {
+        launch {
             cachedApps = withContext(Dispatchers.IO) { scanInstalledApps(context, includeSystemDetails = false) }
         }
         val upd = checkLatestRelease(BuildConfig.CI_BUILD_NUMBER, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
@@ -1323,9 +1325,10 @@ fun SDPhoneCleanerApp() {
                     lastAiReply = report
                     speakAi(report)
                 }
-                speakCategoryAfterScan?.let { cat ->
+                val pendingCat = speakCategoryAfterScan
+                if (pendingCat != null) {
                     speakCategoryAfterScan = null
-                    val detail = buildCategoryDetailReply(cat, merged, aiState.languageCode)
+                    val detail = buildCategoryDetailReply(pendingCat, merged, aiState.languageCode)
                     lastAiReply = detail
                     speakAi(detail)
                 }
