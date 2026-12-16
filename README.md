@@ -7,17 +7,17 @@
 **Full Deep-Blue Phone Manager, Duplicate Finder, Built-In Media & Document Player, and AI Voice Guide for Android & Windows 11**
 
 ![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B%20%7C%20Windows%2011-0B57D0?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v4.3.15-0EA5E9?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v4.3.16-0EA5E9?style=flat-square)
 ![RAM](https://img.shields.io/badge/Optimized-1%20GB%2B%20RAM-0284C7?style=flat-square)
 ![Safety](https://img.shields.io/badge/Deletion-Permission%20Required-061A40?style=flat-square)
 
-[**Download Android APK (v4.3.15)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.15/SD_PHONE_CLEANER.apk) · [**Download Windows 11 App (.exe)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.15/S.D.PHONE_CLEANER_Windows11_App.exe) · [**Portable (.zip)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip)
+[**Download Android APK (v4.3.16)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.16/SD_PHONE_CLEANER.apk) · [**Download Windows 11 App (.exe)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.16/S.D.PHONE_CLEANER_Windows11_App.exe) · [**Portable (.zip)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip)
 
 </div>
 
 ---
 
-## Full Deep-Blue Balanced Phone Manager Layout (`v4.3.15`)
+## Full Deep-Blue Balanced Phone Manager Layout (`v4.3.16`)
 
 <div align="center">
   <img src="docs/screenshots/sd_v432_blue_overview.png" alt="S.D.PHONE CLEANER v4.3.2 Full Deep-Blue Balanced Layout" width="960" />
@@ -26,8 +26,8 @@
 **S.D.PHONE CLEANER** inspects storage, duplicates, media, battery capacity, and security locally with an explicit permission gate before any deletion. Both the Android app and Windows 11 desktop client share the same full deep cyber-blue background with frosted white cards and balanced top-to-bottom spacing.
 
 ### Where Every Feature Runs
-- **Android APK (`v4.3.15`):** Automatically speaks the **live time-of-day greeting out loud on fresh app launch** (*শুভ সকাল / শুভ দুপুর / শুভ সন্ধ্যা / শুভ রাত্রি* once `TextToSpeech` connects), keeps **Gemini-style Always-On Conversational Mic + AEC Barge-In**, natural polite human voice (`1.10x`), cultural greetings, smart *"What's taking up the most space?"* + Audio/Video/Photo/APK/Apps breakdown, fixed **Hack Scan** (`হ্যাক স্ক্যান`/`হেক্স ক্যান`), natural **S.D. Phone Cleaner** TTS pronunciation, 10 languages, real app logos, safe OEM/system classification, and all 18 utility tools.
-- **Windows 11 Desktop App (`S.D.PHONE_CLEANER_Windows11_App.exe` & 1-Click Portable Converter):** **In-App Always-On Conversational Mic with ZERO Chrome popups** (`SpeechRecognition` + `flac-win32.exe` bundled natively in the `.exe` with 1-click ON / 2nd-click OFF, rolling pre-roll VAD, and live speaker Barge-In interruption) PLUS **spoken time-of-day greeting on startup**, warm polite human replies, cultural greetings, `+10%` brisk Edge Neural Bengali/10-lang voice, sharp storage/media intelligence, Microphone Selector + Live RMS Test, 10x faster `C:`/`D:` drive scan, all 18 Phone Manager tools, and 1-click `.exe` self-updating!
+- **Android APK (`v4.3.16`):** **True 1-Tap In-App Auto-Update & Installer** (downloads + verifies valid APK `PK` archive directly inside the app with live `%` progress and launches Android `PackageInstaller` via `FileProvider` + `REQUEST_INSTALL_PACKAGES`, with V1+V2 `sd_release.p12` signing so updates never show *"package appears to be invalid"*), speaks **live time-of-day greetings out loud on fresh launch**, **Gemini-style Always-On Conversational Mic + AEC Barge-In**, natural polite human voice (`1.10x`), cultural greetings, smart storage/Audio/Video/Photo/APK/Apps breakdown, fixed **Hack Scan**, natural **S.D. Phone Cleaner** TTS pronunciation, and all 18 utility tools.
+- **Windows 11 Desktop App (`S.D.PHONE_CLEANER_Windows11_App.exe` & 1-Click Portable Converter):** **Reliable 1-Click Auto-Update & Self-Replacing Installer** (asynchronous `UpdateApplyWorker` background download with zero UI freeze + 25-retry PyInstaller unlock swap script + automatic Windows Start Search & Control Panel / Installed Apps registration), **In-App Always-On Conversational Mic with ZERO Chrome popups** + Barge-In, spoken startup greeting, `+10%` Edge Neural Bengali/10-lang voice, sharp storage/media intelligence, 10x faster `C:`/`D:` drive scan, and all 18 Phone Manager tools.
 
 ---
 
@@ -35,7 +35,7 @@
 
 <div align="center">
   <img src="docs/screenshots/android_apk_qr.png" alt="Scan QR Code to Download S.D.PHONE CLEANER APK" width="190" /><br/>
-  <sub>Point your phone camera at this QR code to download <code>SD_PHONE_CLEANER.apk</code> (v4.3.15).</sub>
+  <sub>Point your phone camera at this QR code to download <code>SD_PHONE_CLEANER.apk</code> (v4.3.16).</sub>
 </div>
 
 ---

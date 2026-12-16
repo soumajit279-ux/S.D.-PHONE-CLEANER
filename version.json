@@ -1,11 +1,11 @@
 {
-  "version": "4.3.15",
-  "version_code": 24,
-  "android_build": 35,
-  "android_version": "4.3.15",
-  "title": "S.D.PHONE CLEANER v4.3.15 — Windows In-App Always-On Mic (No Chrome!) + Barge-In & Startup Time Greetings on Android & Windows",
-  "notes": "Fixes the Windows 11 App microphone to work 100% natively inside S.D.PHONE CLEANER (bundles SpeechRecognition + flac-win32.exe cleanly in the standalone .exe with zero Chrome browser popups), upgrades Windows Mic to Gemini-style Always-On continuous conversation (1-click ON, 2nd-click OFF) with live barge-in interruption, and speaks the live time-of-day greeting out loud when launching both the Android APK and Windows App.",
+  "version": "4.3.16",
+  "version_code": 25,
+  "android_build": 36,
+  "android_version": "4.3.16",
+  "title": "S.D.PHONE CLEANER v4.3.16 — Fixed In-App Auto-Update & Package Installer on Android + Windows 11",
+  "notes": "Fixes Android 'App not installed as package appears to be invalid' by enabling V1+V2 APK signing (sd_release.p12) and downloading + verifying the APK directly inside the app via FileProvider & REQUEST_INSTALL_PACKAGES; fixes Windows 11 frozen .exe self-replacement with non-blocking UpdateApplyWorker, 25-second PyInstaller unlock retries, and native Windows Start Search & Control Panel registration.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.15/S.D.PHONE_CLEANER_Windows11_App.exe",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.15/SD_PHONE_CLEANER.apk"
+  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.16/S.D.PHONE_CLEANER_Windows11_App.exe",
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.16/SD_PHONE_CLEANER.apk"
 }

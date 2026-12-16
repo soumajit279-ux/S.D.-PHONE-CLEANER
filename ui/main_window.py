@@ -252,6 +252,20 @@ class UpdateCheckWorker(QThread):
             self.up_to_date.emit()
 
 
+class UpdateApplyWorker(QThread):
+    finished_apply = pyqtSignal(bool, str)
+
+    def __init__(self, zip_url: str, app_root: Path, exe_url: str | None = None) -> None:
+        super().__init__()
+        self.zip_url = zip_url
+        self.app_root = app_root
+        self.exe_url = exe_url
+
+    def run(self) -> None:
+        ok, msg = download_and_apply_update(self.zip_url, self.app_root, exe_url=self.exe_url)
+        self.finished_apply.emit(ok, msg)
+
+
 class VoiceListenWorker(QThread):
     heard = pyqtSignal(bool, str)
 
@@ -321,6 +335,14 @@ class MainWindow(QMainWindow):
         if auto_check_updates and self.voice_guide.enabled:
             QTimer.singleShot(350, lambda g=greet, ge=greet_en: self.voice_guide.speak(g, english_fallback=ge))
         if auto_check_updates:
+            if getattr(sys, "frozen", False):
+                from core.updater import _create_windows_shortcuts, _register_windows_app_entry
+                cur_exe = Path(sys.executable)
+                ico = Path(icon_path) if (icon_path and os.path.exists(icon_path)) else cur_exe
+                threading.Thread(
+                    target=lambda: (_create_windows_shortcuts(cur_exe, ico), _register_windows_app_entry(cur_exe, ico)),
+                    daemon=True,
+                ).start()
             self.check_for_updates(silent=True)
 
     def _build_ui(self, icon_path: str | None) -> None:
@@ -1184,13 +1206,34 @@ class MainWindow(QMainWindow):
     def apply_pending_update(self) -> None:
         if not self.pending_update:
             return
+        if getattr(self, "apply_update_worker", None) and self.apply_update_worker.isRunning():
+            return
         app_root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
+        self.btn_apply_update.setEnabled(False)
+        self.btn_apply_update.setText("⏳ Downloading...")
+        self.lbl_update_msg.setText(f"⏳ Downloading v{self.pending_update.latest_version} cleanly in background...")
+        self.update_banner.setVisible(True)
         self.lbl_status.setText("Downloading & applying update from GitHub...")
-        ok, msg = download_and_apply_update(self.pending_update.zip_url, app_root, exe_url=getattr(self.pending_update, "exe_url", None))
+        self.apply_update_worker = UpdateApplyWorker(
+            self.pending_update.zip_url,
+            app_root,
+            exe_url=getattr(self.pending_update, "exe_url", None),
+        )
+        self.apply_update_worker.finished_apply.connect(lambda ok, msg: self._on_apply_update_done(ok, msg, app_root))
+        self.apply_update_worker.start()
+
+    def _on_apply_update_done(self, ok: bool, msg: str, app_root: Path) -> None:
+        self.btn_apply_update.setEnabled(True)
+        self.btn_apply_update.setText("Apply Update")
         if ok:
             self.update_banner.setVisible(False)
             if msg == "__RESTARTING_FROZEN_EXE__":
-                QMessageBox.information(self, "Updating App", "Update downloaded! Restarting S.D.PHONE CLEANER Windows App now...")
+                QMessageBox.information(
+                    self,
+                    "Updating App",
+                    "Update downloaded! Closing now so Windows can replace & launch the new version automatically...",
+                )
+                self.voice_guide.stop()
                 self.close()
                 QApplication.quit()
                 return

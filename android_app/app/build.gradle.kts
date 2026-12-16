@@ -15,6 +15,8 @@ android {
             keyAlias = "sdcleaner"
             keyPassword = System.getenv("SD_KEY_PW") ?: "sdcleaner123"
             storeType = "PKCS12"
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
 
@@ -22,8 +24,8 @@ android {
         applicationId = "com.sd.phonecleaner"
         minSdk = 24
         targetSdk = 35
-        versionCode = 24
-        versionName = "4.3.15"
+        versionCode = 25
+        versionName = "4.3.16"
         val ciBuild = (project.findProperty("ciBuildNumber") as String?)?.toIntOrNull() ?: 1
         buildConfigField("int", "CI_BUILD_NUMBER", "$ciBuild")
     }
@@ -53,6 +55,7 @@ android {
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")

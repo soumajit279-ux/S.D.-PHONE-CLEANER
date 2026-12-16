@@ -425,6 +425,41 @@ fun SDPhoneCleanerApp() {
     var showUpdateDialog by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateCheckMessage by remember { mutableStateOf<String?>(null) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadUpdatePct by remember { mutableStateOf(0) }
+    var updateDownloadError by remember { mutableStateOf<String?>(null) }
+    var pendingInstallApk by remember { mutableStateOf<java.io.File?>(null) }
+
+    fun installDownloadedApkFile(apkFile: java.io.File) {
+        try {
+            val apkUri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val inst = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(inst)
+        } catch (e: Throwable) {
+            updateDownloadError = "Install launch failed: ${e.message?.take(60) ?: "open from Downloads"}"
+        }
+    }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val f = pendingInstallApk
+        if (f != null && f.exists()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()) {
+                pendingInstallApk = null
+                installDownloadedApkFile(f)
+            } else {
+                updateDownloadError = "Enable 'Allow from this source' for SD Phone Cleaner to install updates."
+            }
+        }
+    }
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var liveMicOn by remember { mutableStateOf(false) }
@@ -1882,13 +1917,14 @@ fun SDPhoneCleanerApp() {
         val upd = availableUpdate
         AlertDialog(
             onDismissRequest = {
-                if (!checkingUpdate) showUpdateDialog = false
+                if (!checkingUpdate && !downloadingUpdate) showUpdateDialog = false
             },
             containerColor = Color.White,
             icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(34.dp)) },
             title = {
                 Text(
                     when {
+                        downloadingUpdate -> "Downloading Update ($downloadUpdatePct%)..."
                         checkingUpdate -> "Checking for Updates..."
                         upd != null -> "You Are Using an Old Version"
                         else -> "Software Version Status"
@@ -1899,18 +1935,42 @@ fun SDPhoneCleanerApp() {
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (checkingUpdate) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    if (checkingUpdate || downloadingUpdate) {
+                        if (downloadingUpdate && downloadUpdatePct > 0) {
+                            LinearProgressIndicator(
+                                progress = { downloadUpdatePct / 100f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
                         Text(
-                            "Checking GitHub releases for S.D.PHONE CLEANER v${BuildConfig.VERSION_NAME}...",
+                            if (downloadingUpdate) {
+                                "Downloading valid APK package directly inside app ($downloadUpdatePct%)..."
+                            } else {
+                                "Checking GitHub releases for S.D.PHONE CLEANER v${BuildConfig.VERSION_NAME}..."
+                            },
                             fontSize = 13.sp,
                             color = Color(0xFF334155)
                         )
                     } else if (upd != null) {
                         Text(
-                            "Installed: v${BuildConfig.VERSION_NAME} (Build #${BuildConfig.CI_BUILD_NUMBER})\nNew: ${upd.title}\n\nTap Download to upgrade right now.",
+                            "Installed: v${BuildConfig.VERSION_NAME} (Build #${BuildConfig.CI_BUILD_NUMBER})\nNew: ${upd.title}\n\nTap 'Update Now' to download & install directly inside the app.",
                             fontSize = 13.sp,
                             color = Color(0xFF334155)
+                        )
+                        if (!updateDownloadError.isNullOrBlank()) {
+                            Text(
+                                updateDownloadError!!,
+                                fontSize = 12.sp,
+                                color = DangerRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            "Tip: If updating from a very old pre-v4.1 test build and Android shows a package conflict, uninstall the old app once first.",
+                            fontSize = 11.sp,
+                            color = Color(0xFF64748B)
                         )
                     } else {
                         Text(
@@ -1923,18 +1983,38 @@ fun SDPhoneCleanerApp() {
                 }
             },
             confirmButton = {
-                if (!checkingUpdate && upd != null) {
+                if (!checkingUpdate && !downloadingUpdate && upd != null) {
                     Button(
                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                         onClick = {
-                            showUpdateDialog = false
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl)))
-                            } catch (_: Exception) {
+                            updateDownloadError = null
+                            downloadingUpdate = true
+                            downloadUpdatePct = 0
+                            scope.launch {
+                                val file = downloadApkUpdateFile(context, upd.downloadUrl) { pct ->
+                                    downloadUpdatePct = pct
+                                }
+                                downloadingUpdate = false
+                                if (file == null) {
+                                    updateDownloadError = "Direct download failed — tap Browser below or check internet."
+                                } else {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                                        pendingInstallApk = file
+                                        try {
+                                            unknownSourcesLauncher.launch(
+                                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                                            )
+                                        } catch (_: Exception) {
+                                            installDownloadedApkFile(file)
+                                        }
+                                    } else {
+                                        installDownloadedApkFile(file)
+                                    }
+                                }
                             }
                         }
-                    ) { Text("Download Update") }
-                } else if (!checkingUpdate) {
+                    ) { Text("Update Now") }
+                } else if (!checkingUpdate && !downloadingUpdate) {
                     Button(
                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                         onClick = { showUpdateDialog = false }
@@ -1942,10 +2022,22 @@ fun SDPhoneCleanerApp() {
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    checkingUpdate = false
-                    showUpdateDialog = false
-                }) { Text(if (checkingUpdate) "Hide" else "Close") }
+                Row {
+                    if (!checkingUpdate && !downloadingUpdate && upd != null) {
+                        TextButton(onClick = {
+                            showUpdateDialog = false
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl)))
+                            } catch (_: Exception) {
+                            }
+                        }) { Text("Browser") }
+                    }
+                    TextButton(onClick = {
+                        checkingUpdate = false
+                        downloadingUpdate = false
+                        showUpdateDialog = false
+                    }) { Text(if (checkingUpdate || downloadingUpdate) "Hide" else "Close") }
+                }
             }
         )
     }

@@ -1149,6 +1149,88 @@ suspend fun checkLatestRelease(
     }
 }
 
+suspend fun downloadApkUpdateFile(
+    context: Context,
+    url: String,
+    onProgress: (Int) -> Unit
+): File? = withContext(Dispatchers.IO) {
+    try {
+        var curUrl = url
+        var conn: HttpURLConnection? = null
+        var hops = 0
+        while (hops < 6) {
+            val c = (URL(curUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = 15000
+                readTimeout = 30000
+                useCaches = false
+                setRequestProperty("User-Agent", "SD-PHONE-CLEANER")
+            }
+            val code = c.responseCode
+            if (code in 300..399) {
+                val loc = c.getHeaderField("Location")
+                c.disconnect()
+                if (loc.isNullOrBlank()) return@withContext null
+                curUrl = URL(URL(curUrl), loc).toString()
+                hops++
+            } else {
+                conn = c
+                break
+            }
+        }
+        val activeConn = conn ?: return@withContext null
+        if (activeConn.responseCode !in 200..299) {
+            activeConn.disconnect()
+            return@withContext null
+        }
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val tmp = File(dir, "SD_PHONE_CLEANER_tmp.apk")
+        val finalApk = File(dir, "SD_PHONE_CLEANER_update.apk")
+        if (tmp.exists()) tmp.delete()
+        val total = activeConn.contentLengthLong
+        var copied = 0L
+        var lastPct = -1
+        activeConn.inputStream.use { inp ->
+            FileOutputStream(tmp).use { out ->
+                val buf = ByteArray(16384)
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    copied += n
+                    if (total > 0L) {
+                        val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
+                        if (pct != lastPct) {
+                            lastPct = pct
+                            withContext(Dispatchers.Main) { onProgress(pct) }
+                        }
+                    }
+                }
+            }
+        }
+        activeConn.disconnect()
+        if (!tmp.exists() || tmp.length() < 5_000_000L) {
+            tmp.delete()
+            return@withContext null
+        }
+        val magic = ByteArray(2)
+        FileInputStream(tmp).use { it.read(magic) }
+        if (magic[0].toInt() != 0x50 || magic[1].toInt() != 0x4B) {
+            tmp.delete()
+            return@withContext null
+        }
+        if (finalApk.exists()) finalApk.delete()
+        if (!tmp.renameTo(finalApk)) {
+            tmp.copyTo(finalApk, overwrite = true)
+            tmp.delete()
+        }
+        finalApk
+    } catch (_: Throwable) {
+        null
+    }
+}
+
 data class BackupDeletedItem(
     val id: String,
     val name: String,

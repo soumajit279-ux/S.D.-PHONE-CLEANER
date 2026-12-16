@@ -20,7 +20,7 @@ try:
 except ImportError:
     _requests = None
 
-APP_VERSION = "4.3.15"
+APP_VERSION = "4.3.16"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
 WIN_EXE_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/S.D.PHONE_CLEANER_Windows11_App.exe"
@@ -111,8 +111,35 @@ def _create_windows_shortcuts(target_exe_or_bat: Path, icon_path: Path, args: st
         return False
 
 
+def _register_windows_app_entry(target_exe: Path, icon_path: Path) -> None:
+    """Register HKCU Uninstall metadata so S.D.PHONE CLEANER appears in Control Panel, Installed Apps & Search."""
+    if os.name != "nt":
+        return
+    try:
+        import winreg
+
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SDPhoneCleaner"
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as k:
+            winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "S.D.PHONE CLEANER")
+            winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, APP_VERSION)
+            winreg.SetValueEx(k, "Publisher", 0, winreg.REG_SZ, "S.D.PHONE CLEANER")
+            winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ, f"{str(icon_path)},0")
+            winreg.SetValueEx(k, "InstallLocation", 0, winreg.REG_SZ, str(target_exe.parent))
+            winreg.SetValueEx(
+                k,
+                "UninstallString",
+                0,
+                winreg.REG_SZ,
+                f'powershell -NoProfile -Command "Remove-Item -Force -ErrorAction SilentlyContinue \'{str(target_exe)}\'; Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \'{str(target_exe.parent)}\'; Remove-Item -Path \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SDPhoneCleaner\' -ErrorAction SilentlyContinue"',
+            )
+            winreg.SetValueEx(k, "NoModify", 0, winreg.REG_DWORD, 1)
+            winreg.SetValueEx(k, "NoRepair", 0, winreg.REG_DWORD, 1)
+    except Exception:
+        pass
+
+
 def install_as_windows_app(app_root: str | Path, icon_path: str | Path | None = None) -> tuple[bool, str, Path | None]:
-    """Download standalone Windows .exe (or pin current launcher) to %LOCALAPPDATA% + Desktop & Start Menu."""
+    """Download standalone Windows .exe (or pin current launcher) to %LOCALAPPDATA% + Desktop, Start Menu & Apps."""
     install_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "S.D.PHONE CLEANER"
     install_dir.mkdir(parents=True, exist_ok=True)
     exe_dest = install_dir / "S.D.PHONE_CLEANER.exe"
@@ -128,18 +155,20 @@ def install_as_windows_app(app_root: str | Path, icon_path: str | Path | None = 
         if cur_exe.resolve() != exe_dest.resolve():
             shutil.copy2(cur_exe, exe_dest)
         _create_windows_shortcuts(exe_dest, ico_path)
-        return True, f"Installed Windows App cleanly to Desktop & Start Menu!\nPath: {exe_dest}", exe_dest
+        _register_windows_app_entry(exe_dest, ico_path)
+        return True, f"Installed Windows App cleanly to Desktop, Start Menu & Installed Apps!\nPath: {exe_dest}", exe_dest
 
     try:
-        status, raw_exe = _http_get_bytes(WIN_EXE_URL, timeout=90)
-        if status == 200 and len(raw_exe) > 2_000_000:
+        status, raw_exe = _http_get_bytes(WIN_EXE_URL, timeout=180)
+        if status == 200 and len(raw_exe) > 5_000_000 and raw_exe[:2] == b"MZ":
             tmp = exe_dest.with_name("S.D.PHONE_CLEANER_new.exe")
             tmp.write_bytes(raw_exe)
             os.replace(tmp, exe_dest)
             _create_windows_shortcuts(exe_dest, ico_path)
+            _register_windows_app_entry(exe_dest, ico_path)
             return (
                 True,
-                f"Converted & Installed standalone Windows 11 App!\nDesktop + Start Menu icons created.\nLocation: {exe_dest}",
+                f"Converted & Installed standalone Windows 11 App!\nDesktop, Start Menu & Control Panel entries created.\nLocation: {exe_dest}",
                 exe_dest,
             )
     except Exception:
@@ -152,6 +181,7 @@ def install_as_windows_app(app_root: str | Path, icon_path: str | Path | None = 
     app_py = root / "app.py"
     if app_py.exists():
         _create_windows_shortcuts(target_bin, ico_path, args=f'"{app_py}"')
+        _register_windows_app_entry(target_bin, ico_path)
         return (
             True,
             f"Pinned S.D.PHONE CLEANER App shortcut cleanly to Windows Desktop & Start Menu!\nApp location: {app_py}",
@@ -161,19 +191,27 @@ def install_as_windows_app(app_root: str | Path, icon_path: str | Path | None = 
 
 
 def download_and_apply_update(zip_url: str, app_root: str | Path, exe_url: str | None = None) -> tuple[bool, str]:
-    """Download latest Windows 11 update (supports both frozen .exe self-replace and portable source update)."""
+    """Download latest Windows 11 update (supports both frozen .exe self-replace with lock-retry and portable ZIP)."""
     if getattr(sys, "frozen", False):
         cur_exe = Path(sys.executable)
         dl_url = exe_url or WIN_EXE_URL
         try:
-            status, raw_exe = _http_get_bytes(dl_url, timeout=90)
-            if status != 200 or len(raw_exe) < 1_000_000:
-                return False, f"App update download failed (HTTP {status})"
+            status, raw_exe = _http_get_bytes(dl_url, timeout=180)
+            if status != 200 or len(raw_exe) < 5_000_000 or raw_exe[:2] != b"MZ":
+                return False, f"Invalid or incomplete app update download (HTTP {status}, {len(raw_exe)} bytes)."
             new_exe = cur_exe.with_name("S.D.PHONE_CLEANER_upd.exe")
             new_exe.write_bytes(raw_exe)
             bat = Path(tempfile.gettempdir()) / f"sd_swap_{os.getpid()}.bat"
             bat.write_text(
-                f'@echo off\ntimeout /t 2 /nobreak >nul\nmove /y "{new_exe}" "{cur_exe}" >nul\nstart "" "{cur_exe}"\ndel "%~f0"\n',
+                "@echo off\n"
+                "setlocal\n"
+                "for /l %%i in (1,1,25) do (\n"
+                f'  move /y "{new_exe}" "{cur_exe}" >nul 2>&1 && goto :replaced\n'
+                "  timeout /t 1 /nobreak >nul\n"
+                ")\n"
+                ":replaced\n"
+                f'start "" "{cur_exe}"\n'
+                'del "%~f0"\n',
                 encoding="utf-8",
             )
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -184,7 +222,7 @@ def download_and_apply_update(zip_url: str, app_root: str | Path, exe_url: str |
 
     root = Path(app_root)
     try:
-        status, raw_zip = _http_get_bytes(zip_url, timeout=45)
+        status, raw_zip = _http_get_bytes(zip_url, timeout=60)
         if status != 200:
             return False, f"Download failed (HTTP {status})"
 
@@ -212,8 +250,8 @@ def download_and_apply_update(zip_url: str, app_root: str | Path, exe_url: str |
         try:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             subprocess.run(
-                [sys.executable, "-m", "pip", "install", "--quiet", "--no-input", "edge-tts", "sounddevice"],
-                timeout=45,
+                [sys.executable, "-m", "pip", "install", "--quiet", "--no-input", "edge-tts", "sounddevice", "SpeechRecognition"],
+                timeout=90,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=flags,
