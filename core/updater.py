@@ -1,4 +1,4 @@
-"""Windows 11 automatic update checker and one-click updater for S.D.PHONE CLEANER."""
+"""Windows 11 automatic update checker, standalone Desktop App installer, and 1-click updater."""
 
 from __future__ import annotations
 
@@ -6,6 +6,9 @@ import io
 import json
 import os
 import shutil
+import subprocess
+import sys
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -17,9 +20,10 @@ try:
 except ImportError:
     _requests = None
 
-APP_VERSION = "4.3.11"
+APP_VERSION = "4.3.12"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
+WIN_EXE_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/S.D.PHONE_CLEANER_Windows11_App.exe"
 
 
 @dataclass
@@ -28,6 +32,7 @@ class WinUpdateInfo:
     title: str
     notes: str
     zip_url: str
+    exe_url: str = WIN_EXE_URL
 
 
 def _parse_semver(v: str) -> tuple[int, ...]:
@@ -67,14 +72,116 @@ def check_windows_update(current_version: str = APP_VERSION, timeout: int = 6) -
                 title=str(data.get("title", f"S.D.PHONE CLEANER v{latest}")),
                 notes=str(data.get("notes", "")),
                 zip_url=str(data.get("zip_url", REPO_ZIP_URL)),
+                exe_url=str(data.get("win_exe_url", WIN_EXE_URL)),
             )
         return None
     except Exception:
         return None
 
 
-def download_and_apply_update(zip_url: str, app_root: str | Path) -> tuple[bool, str]:
-    """Download latest Windows 11 archive from GitHub and update local files safely."""
+def _create_windows_shortcuts(target_exe_or_bat: Path, icon_path: Path, args: str = "") -> bool:
+    """Create Start Menu and Desktop .lnk shortcuts for S.D.PHONE CLEANER on Windows."""
+    if os.name != "nt":
+        return False
+    desktop = Path.home() / "Desktop"
+    start_programs = Path(os.environ.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    links = [desktop / "S.D.PHONE CLEANER.lnk", start_programs / "S.D.PHONE CLEANER.lnk"]
+    ps_lines = ["$ws = New-Object -ComObject WScript.Shell;"]
+    for lnk in links:
+        lnk.parent.mkdir(parents=True, exist_ok=True)
+        ps_lines.append(
+            f'$s = $ws.CreateShortcut("{str(lnk)}"); '
+            f'$s.TargetPath = "{str(target_exe_or_bat)}"; '
+            f'$s.Arguments = "{args}"; '
+            f'$s.WorkingDirectory = "{str(target_exe_or_bat.parent)}"; '
+            f'$s.IconLocation = "{str(icon_path)},0"; '
+            '$s.Description = "S.D.PHONE CLEANER — Smart Storage & AI Security Manager"; '
+            '$s.Save();'
+        )
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", " ".join(ps_lines)],
+            timeout=15,
+            capture_output=True,
+            creationflags=flags,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def install_as_windows_app(app_root: str | Path, icon_path: str | Path | None = None) -> tuple[bool, str, Path | None]:
+    """Download standalone Windows .exe (or pin current launcher) to %LOCALAPPDATA% + Desktop & Start Menu."""
+    install_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "S.D.PHONE CLEANER"
+    install_dir.mkdir(parents=True, exist_ok=True)
+    exe_dest = install_dir / "S.D.PHONE_CLEANER.exe"
+
+    from assets.generate_icon import generate_app_icons
+
+    _, gen_ico = generate_app_icons(install_dir)
+    ico_path = Path(icon_path) if (icon_path and Path(icon_path).exists()) else Path(gen_ico)
+
+    # Copy running frozen exe OR fetch latest official Windows 11 App .exe from GitHub
+    if getattr(sys, "frozen", False):
+        cur_exe = Path(sys.executable)
+        if cur_exe.resolve() != exe_dest.resolve():
+            shutil.copy2(cur_exe, exe_dest)
+        _create_windows_shortcuts(exe_dest, ico_path)
+        return True, f"Installed Windows App cleanly to Desktop & Start Menu!\nPath: {exe_dest}", exe_dest
+
+    try:
+        status, raw_exe = _http_get_bytes(WIN_EXE_URL, timeout=90)
+        if status == 200 and len(raw_exe) > 2_000_000:
+            tmp = exe_dest.with_name("S.D.PHONE_CLEANER_new.exe")
+            tmp.write_bytes(raw_exe)
+            os.replace(tmp, exe_dest)
+            _create_windows_shortcuts(exe_dest, ico_path)
+            return (
+                True,
+                f"Converted & Installed standalone Windows 11 App!\nDesktop + Start Menu icons created.\nLocation: {exe_dest}",
+                exe_dest,
+            )
+    except Exception:
+        pass
+
+    # Fallback: pin current portable installation directly via pythonw.exe as Desktop/Start Menu App!
+    root = Path(app_root)
+    pyw = Path(sys.executable).with_name("pythonw.exe")
+    target_bin = pyw if pyw.exists() else Path(sys.executable)
+    app_py = root / "app.py"
+    if app_py.exists():
+        _create_windows_shortcuts(target_bin, ico_path, args=f'"{app_py}"')
+        return (
+            True,
+            f"Pinned S.D.PHONE CLEANER App shortcut cleanly to Windows Desktop & Start Menu!\nApp location: {app_py}",
+            None,
+        )
+    return False, "Could not locate app launcher.", None
+
+
+def download_and_apply_update(zip_url: str, app_root: str | Path, exe_url: str | None = None) -> tuple[bool, str]:
+    """Download latest Windows 11 update (supports both frozen .exe self-replace and portable source update)."""
+    if getattr(sys, "frozen", False):
+        cur_exe = Path(sys.executable)
+        dl_url = exe_url or WIN_EXE_URL
+        try:
+            status, raw_exe = _http_get_bytes(dl_url, timeout=90)
+            if status != 200 or len(raw_exe) < 1_000_000:
+                return False, f"App update download failed (HTTP {status})"
+            new_exe = cur_exe.with_name("S.D.PHONE_CLEANER_upd.exe")
+            new_exe.write_bytes(raw_exe)
+            bat = Path(tempfile.gettempdir()) / f"sd_swap_{os.getpid()}.bat"
+            bat.write_text(
+                f'@echo off\ntimeout /t 2 /nobreak >nul\nmove /y "{new_exe}" "{cur_exe}" >nul\nstart "" "{cur_exe}"\ndel "%~f0"\n',
+                encoding="utf-8",
+            )
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.Popen(["cmd", "/c", str(bat)], creationflags=flags)
+            return True, "__RESTARTING_FROZEN_EXE__"
+        except Exception as exc:
+            return False, f"Update error: {exc}"
+
     root = Path(app_root)
     try:
         status, raw_zip = _http_get_bytes(zip_url, timeout=45)
@@ -103,9 +210,6 @@ def download_and_apply_update(zip_url: str, app_root: str | Path) -> tuple[bool,
         if updated_count == 0:
             return False, "Update archive contained no matching files."
         try:
-            import subprocess
-            import sys
-
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             subprocess.run(
                 [sys.executable, "-m", "pip", "install", "--quiet", "--no-input", "edge-tts", "sounddevice"],

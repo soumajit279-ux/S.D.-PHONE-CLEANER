@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import socket
+import sys
 import threading
 import zipfile
 from pathlib import Path
@@ -19,7 +20,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
-APP_ROOT = Path(__file__).resolve().parents[1]
+APP_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 
 SKIP_ZIP_PARTS = {"__pycache__", ".pytest_cache", "dist", "build", ".git", "demo_phone_storage"}
 
@@ -532,11 +533,28 @@ class PortalServerThread:
     def windows_download_url(self) -> str:
         return f"http://{get_local_lan_ip()}:{self.port}/download/windows"
 
+    def _pick_free_port(self) -> int:
+        for p in range(self.port, self.port + 12):
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    s.bind(("0.0.0.0", p))
+                    return p
+            except OSError:
+                continue
+        return self.port
+
     def start(self) -> str:
         if self.is_running:
             return self.url
+        self.port = self._pick_free_port()
         app = build_portal_app(on_voice_query=self.on_voice_query)
-        config = uvicorn.Config(app, host=self.host, port=self.port, log_level="warning")
+        config = uvicorn.Config(
+            app,
+            host=self.host,
+            port=self.port,
+            log_config=None,
+            access_log=False,
+        )
         self._server = uvicorn.Server(config)
         self._thread = threading.Thread(target=self._server.run, daemon=True)
         self._thread.start()

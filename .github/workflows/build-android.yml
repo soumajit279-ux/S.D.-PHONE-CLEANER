@@ -1,4 +1,4 @@
-name: Build S.D.PHONE CLEANER Android APK
+name: Build S.D.PHONE CLEANER Android APK & Windows 11 App
 
 on:
   workflow_dispatch:
@@ -37,21 +37,64 @@ jobs:
       - name: Rename APK & Archive Windows Portable ZIP
         run: |
           APP_VER=$(python3 -c "import json; print(json.load(open('version.json'))['version'])")
-          echo "APP_VER=$APP_VER" >> $GITHUB_ENV
-          cp android_app/app/build/outputs/apk/debug/app-debug.apk SD_PHONE_CLEANER.apk
-          cp android_app/app/build/outputs/apk/debug/app-debug.apk "SD_PHONE_CLEANER_v${APP_VER}.apk"
-          zip -r "SD_PHONE_CLEANER_Windows11_v${APP_VER}.zip" app.py Launch_SD_Phone_Cleaner.bat requirements.txt version.json assets core ui
+          mkdir -p dist_bundle
+          cp android_app/app/build/outputs/apk/debug/app-debug.apk dist_bundle/SD_PHONE_CLEANER.apk
+          cp android_app/app/build/outputs/apk/debug/app-debug.apk "dist_bundle/SD_PHONE_CLEANER_v${APP_VER}.apk"
+          zip -r "dist_bundle/SD_PHONE_CLEANER_Windows11_v${APP_VER}.zip" app.py Launch_SD_Phone_Cleaner.bat requirements.txt version.json assets core ui
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SD-PHONE-CLEANER-Android-APK
-          path: SD_PHONE_CLEANER.apk
+          name: release-files-ubuntu
+          path: dist_bundle/
+
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Generate App Icon & Build Standalone Windows 11 App (.exe)
+        run: |
+          python -c "from assets.generate_icon import generate_app_icons; generate_app_icons('assets')"
+          pyinstaller --noconfirm --onefile --windowed --name "S.D.PHONE_CLEANER_Windows11_App" --icon assets/sd_phone_cleaner.ico --add-data "assets;assets" --add-data "version.json;." --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import edge_tts --hidden-import sounddevice app.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files-winexe
+          path: dist/S.D.PHONE_CLEANER_Windows11_App.exe
+
+  publish-releases:
+    needs: [build-apk, build-windows-exe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files-ubuntu
+          path: dist_all
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files-winexe
+          path: dist_all
 
       - name: Publish Versioned Archive & Direct Download Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          APP_VER=$(python3 -c "import json; print(json.load(open('version.json'))['version'])")
+          cd dist_all
+          ls -lh
           gh release delete v1.0 --yes 2>/dev/null || true
-          gh release create v1.0 SD_PHONE_CLEANER.apk "SD_PHONE_CLEANER_Windows11_v${APP_VER}.zip" --title "S.D.PHONE CLEANER v${APP_VER} (Latest • Build #${{ github.run_number }})" --notes "BUILD:${{ github.run_number }} | Latest S.D.PHONE CLEANER v${APP_VER} for Android & Windows 11."
+          gh release create v1.0 SD_PHONE_CLEANER.apk S.D.PHONE_CLEANER_Windows11_App.exe "SD_PHONE_CLEANER_Windows11_v${APP_VER}.zip" --title "S.D.PHONE CLEANER v${APP_VER} (Latest • Build #${{ github.run_number }})" --notes "BUILD:${{ github.run_number }} | Latest S.D.PHONE CLEANER v${APP_VER} for Android & Windows 11."
           gh release delete "v${APP_VER}" --yes 2>/dev/null || true
-          gh release create "v${APP_VER}" "SD_PHONE_CLEANER_v${APP_VER}.apk" SD_PHONE_CLEANER.apk "SD_PHONE_CLEANER_Windows11_v${APP_VER}.zip" --title "S.D.PHONE CLEANER v${APP_VER} (Build #${{ github.run_number }})" --notes "BUILD:${{ github.run_number }} | Archived version v${APP_VER} for Android & Windows 11."
+          gh release create "v${APP_VER}" "SD_PHONE_CLEANER_v${APP_VER}.apk" SD_PHONE_CLEANER.apk S.D.PHONE_CLEANER_Windows11_App.exe "SD_PHONE_CLEANER_Windows11_v${APP_VER}.zip" --title "S.D.PHONE CLEANER v${APP_VER} (Build #${{ github.run_number }})" --notes "BUILD:${{ github.run_number }} | Archived version v${APP_VER} for Android & Windows 11."

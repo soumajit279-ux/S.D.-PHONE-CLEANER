@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+# Guard pythonw.exe / PyInstaller --windowed builds where stdout/stderr are None
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QApplication
@@ -17,7 +25,7 @@ from ui.theme import BLUE_WHITE_QSS
 
 def _set_windows_app_id() -> None:
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SD.PhoneCleaner.Windows11.1.0")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SD.PhoneCleaner.Windows11.4.3")
     except Exception:
         pass
 
@@ -44,7 +52,10 @@ def main() -> int:
     app.setPalette(_build_light_palette())
     app.setStyleSheet(BLUE_WHITE_QSS)
 
-    assets_dir = Path(__file__).resolve().parent / "assets"
+    if getattr(sys, "frozen", False):
+        assets_dir = Path(tempfile.gettempdir()) / "sd_phone_cleaner_assets"
+    else:
+        assets_dir = Path(__file__).resolve().parent / "assets"
     _, ico_path = generate_app_icons(assets_dir)
 
     engine = CleanerEngine()

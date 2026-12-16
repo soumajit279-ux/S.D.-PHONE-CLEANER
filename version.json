@@ -1,10 +1,11 @@
 {
-  "version": "4.3.11",
-  "version_code": 20,
-  "android_build": 28,
-  "android_version": "4.3.11",
-  "title": "S.D.PHONE CLEANER v4.3.11 — Zero-Echo Serialized Audio, In-App Mic Selector & Test, Instant Browser Bengali Mic & 10x Faster Drive Scan",
-  "notes": "Fixes overlapping audio echo completely via single serialized Windows audio thread, adds explicit Microphone Input selector & live RMS Test Mic inside AI Voice setup, adds zero-download /voice Web Speech Bengali & 10-language recognizer synced back to app UI, and makes full drive scans (C:/D:) up to 10x faster by skipping OS/hidden clutter & tiny files <8KB.",
+  "version": "4.3.12",
+  "version_code": 21,
+  "android_build": 29,
+  "android_version": "4.3.12",
+  "title": "S.D.PHONE CLEANER v4.3.12 — Real Standalone Windows 11 App (.exe), Fixed Mic/Portal Crash & Instant App Converter",
+  "notes": "Fixes the pythonw/uvicorn logging crash when tapping Mic or Phone Portal, adds 1-click 'Install App' button inside the portable client to convert & pin standalone S.D.PHONE CLEANER Windows 11 App (.exe) to Desktop & Start Menu, and adds full CI builds for both Android APK and standalone Windows 11 .exe.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.11/SD_PHONE_CLEANER.apk"
+  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.12/S.D.PHONE_CLEANER_Windows11_App.exe",
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.12/SD_PHONE_CLEANER.apk"
 }

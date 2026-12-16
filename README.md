@@ -7,17 +7,17 @@
 **Full Deep-Blue Phone Manager, Duplicate Finder, Built-In Media & Document Player, and AI Voice Guide for Android & Windows 11**
 
 ![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B%20%7C%20Windows%2011-0B57D0?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v4.3.11-0EA5E9?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v4.3.12-0EA5E9?style=flat-square)
 ![RAM](https://img.shields.io/badge/Optimized-1%20GB%2B%20RAM-0284C7?style=flat-square)
 ![Safety](https://img.shields.io/badge/Deletion-Permission%20Required-061A40?style=flat-square)
 
-[**Download Android APK (v4.3.11)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.11/SD_PHONE_CLEANER.apk) · [**Download Windows 11 Portable (.zip)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip) · [**All Releases & Old Versions**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases)
+[**Download Android APK (v4.3.12)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.12/SD_PHONE_CLEANER.apk) · [**Download Windows 11 App (.exe)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.12/S.D.PHONE_CLEANER_Windows11_App.exe) · [**Portable (.zip)**](https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip)
 
 </div>
 
 ---
 
-## Full Deep-Blue Balanced Phone Manager Layout (`v4.3.11`)
+## Full Deep-Blue Balanced Phone Manager Layout (`v4.3.12`)
 
 <div align="center">
   <img src="docs/screenshots/sd_v432_blue_overview.png" alt="S.D.PHONE CLEANER v4.3.2 Full Deep-Blue Balanced Layout" width="960" />
@@ -26,8 +26,8 @@
 **S.D.PHONE CLEANER** inspects storage, duplicates, media, battery capacity, and security locally with an explicit permission gate before any deletion. Both the Android app and Windows 11 desktop client share the same full deep cyber-blue background with frosted white cards and balanced top-to-bottom spacing.
 
 ### Where Every Feature Runs
-- **Android APK (`v4.3.11`):** Adds `<queries>` `RecognitionService` + `TTS_SERVICE` intents for Android 11+ OEM speech visibility, inline **💬 Ask AI** quick dialog beside Mic, 10 languages (**English, বাংলা, हिन्दी, தமிழ், తెలుగు, मराठी, Español, العربية, Français, Deutsch**), quiet non-intrusive launch, real app logos, safe built-in OEM/system app classification (`Notes`, etc.), full ROM tier (`128 GB Total`), all 18 utility tools, embedded media/PDF player with **◀ / ▶**, and auto-fading update pill.
-- **Windows 11 Portable (`Launch_SD_Phone_Cleaner.bat`):** Smooth scrollable Dashboard with **clickable Photo/Video/APK/Audio/Docs/Duplicate cards** (zero text clipping!), **🛠️ All 18 Phone & PC Manager Tools** grid + **live Windows Startup Hack Audit**, **zero-echo single-thread Azure Neural Bengali & 10-Language AI Voice**, **explicit Microphone Device Selector & live RMS Test Mic** inside AI Voice setup, instant `/voice` browser Bengali/multilingual mic integration, **10x faster full-drive (`C:`/`D:`) scanning** (skipping hidden OS clutter & `< 8 KB` duplicate hashing), quiet non-intrusive startup & scan, and automatic startup GitHub updater (`v4.3.5+`).
+- **Android APK (`v4.3.12`):** Adds `<queries>` `RecognitionService` + `TTS_SERVICE` intents for Android 11+ OEM speech visibility, inline **💬 Ask AI** quick dialog beside Mic, 10 languages (**English, বাংলা, हिन्दी, தமிழ், తెలుగు, मराठी, Español, العربية, Français, Deutsch**), quiet non-intrusive launch, real app logos, safe built-in OEM/system app classification (`Notes`, etc.), full ROM tier (`128 GB Total`), all 18 utility tools, embedded media/PDF player with **◀ / ▶**, and auto-fading update pill.
+- **Windows 11 Desktop App (`S.D.PHONE_CLEANER_Windows11_App.exe` & 1-Click Portable Converter):** Full native standalone Windows 11 `.exe` application (no Python setup needed!) PLUS 1-click **`🖥️ Install App`** inside existing portable copies to automatically download, install, and pin Desktop & Start Menu shortcuts. Fixes `pythonw.exe`/windowed `uvicorn` crash on Mic/Portal clicks, keeps **zero-echo serialized Azure Neural Bengali voice**, **Microphone Selector + Live RMS Test**, **10x faster `C:`/`D:` drive scan**, **All 18 Phone Manager Tools**, and 1-click `.exe` self-updating!
 
 ---
 
@@ -35,7 +35,7 @@
 
 <div align="center">
   <img src="docs/screenshots/android_apk_qr.png" alt="Scan QR Code to Download S.D.PHONE CLEANER APK" width="190" /><br/>
-  <sub>Point your phone camera at this QR code to download <code>SD_PHONE_CLEANER.apk</code> (v4.3.11).</sub>
+  <sub>Point your phone camera at this QR code to download <code>SD_PHONE_CLEANER.apk</code> (v4.3.12).</sub>
 </div>
 
 ---

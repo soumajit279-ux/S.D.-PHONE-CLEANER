@@ -53,7 +53,7 @@ from core.classifier import format_bytes, format_timestamp
 from core.cleaner_engine import CleanerEngine
 from core.demo_generator import create_demo_phone_storage
 from core.models import DeleteResult, DeviceTarget, FileCategory, FileItem, ScanResult
-from core.updater import APP_VERSION, WinUpdateInfo, check_windows_update, download_and_apply_update
+from core.updater import APP_VERSION, WinUpdateInfo, check_windows_update, download_and_apply_update, install_as_windows_app
 from core.voice_assistant import (
     AIBrainMemory,
     BCP47_LOCALE,
@@ -431,6 +431,11 @@ class MainWindow(QMainWindow):
         self.btn_top_updates.setObjectName("SecondaryBtn")
         self.btn_top_updates.clicked.connect(lambda: self.check_for_updates(silent=False))
 
+        self.btn_install_app = QPushButton("🖥️ Install App" if not getattr(sys, "frozen", False) else "🖥️ Pin App")
+        self.btn_install_app.setObjectName("SecondaryBtn")
+        self.btn_install_app.setToolTip("Convert & install S.D.PHONE CLEANER as a real Windows 11 App (.exe + Desktop & Start Menu icon)")
+        self.btn_install_app.clicked.connect(self.install_windows_app_flow)
+
         controls_row.addWidget(lbl_dev)
         controls_row.addWidget(self.combo_devices, 1)
         controls_row.addWidget(self.btn_refresh)
@@ -481,6 +486,7 @@ class MainWindow(QMainWindow):
         ai_strip.addWidget(self.btn_portal)
         ai_strip.addWidget(self.btn_ai_setup)
         ai_strip.addWidget(self.btn_top_updates)
+        ai_strip.addWidget(self.btn_install_app)
         top_lay.addLayout(ai_strip)
 
         status_row = QHBoxLayout()
@@ -1157,11 +1163,16 @@ class MainWindow(QMainWindow):
     def apply_pending_update(self) -> None:
         if not self.pending_update:
             return
-        app_root = Path(__file__).resolve().parents[1]
+        app_root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
         self.lbl_status.setText("Downloading & applying update from GitHub...")
-        ok, msg = download_and_apply_update(self.pending_update.zip_url, app_root)
+        ok, msg = download_and_apply_update(self.pending_update.zip_url, app_root, exe_url=getattr(self.pending_update, "exe_url", None))
         if ok:
             self.update_banner.setVisible(False)
+            if msg == "__RESTARTING_FROZEN_EXE__":
+                QMessageBox.information(self, "Updating App", "Update downloaded! Restarting S.D.PHONE CLEANER Windows App now...")
+                self.close()
+                QApplication.quit()
+                return
             ans = QMessageBox.question(
                 self,
                 "Update Complete",
@@ -1179,6 +1190,26 @@ class MainWindow(QMainWindow):
         else:
             QMessageBox.warning(self, "Update Failed", msg)
         self.lbl_status.setText(msg)
+
+    def install_windows_app_flow(self) -> None:
+        app_root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
+        self.lbl_status.setText("Converting & installing standalone Windows 11 App...")
+        QApplication.processEvents()
+        ok, msg, exe_dest = install_as_windows_app(app_root)
+        self.lbl_status.setText(msg.splitlines()[0])
+        if ok:
+            if exe_dest and exe_dest.exists() and not getattr(sys, "frozen", False):
+                ans = QMessageBox.question(self, "Windows 11 App Installed", f"{msg}\n\nLaunch the standalone S.D.PHONE CLEANER Windows App now?")
+                if ans == QMessageBox.StandardButton.Yes:
+                    import subprocess
+
+                    subprocess.Popen([str(exe_dest)], cwd=str(exe_dest.parent))
+                    self.close()
+                    QApplication.quit()
+            else:
+                QMessageBox.information(self, "Windows 11 App Ready", msg)
+        else:
+            QMessageBox.warning(self, "Install App", msg)
 
     # ---------------- NAVIGATION & DEVICE DISCOVERY ----------------
     def open_ai_setup_dialog(self) -> None:
@@ -1269,28 +1300,32 @@ class MainWindow(QMainWindow):
                 self.voice_guide.speak(reply, english_fallback=en_fallback)
 
     def _on_voice_command_heard(self, ok: bool, txt: str) -> None:
-        if not ok:
-            if txt == "__OPEN_WEB_VOICE__":
+        try:
+            if not ok:
+                if txt == "__OPEN_WEB_VOICE__":
+                    self.btn_ai_listen.setChecked(False)
+                    self.btn_ai_listen.setText("🎙️ Mic: OFF")
+                    self.portal.start()
+                    bcp = BCP47_LOCALE.get(self.ai_memory.language, "bn-IN")
+                    url = f"http://127.0.0.1:{self.portal.port}/voice?lang={bcp}"
+                    QDesktopServices.openUrl(QUrl(url))
+                    self.lbl_ai_advice.setText(f"🎙️ Voice Mic ({bcp}) opened in browser — speak naturally!")
+                    return
+                if txt == "__TIMEOUT__" and self.btn_ai_listen.isChecked():
+                    QTimer.singleShot(450, self.start_voice_command_listen)
+                    return
                 self.btn_ai_listen.setChecked(False)
                 self.btn_ai_listen.setText("🎙️ Mic: OFF")
-                self.portal.start()
-                bcp = BCP47_LOCALE.get(self.ai_memory.language, "bn-IN")
-                url = f"http://127.0.0.1:{self.portal.port}/voice?lang={bcp}"
-                QDesktopServices.openUrl(QUrl(url))
-                self.lbl_ai_advice.setText(f"🎙️ Voice Mic ({bcp}) opened in browser — speak naturally!")
-                return
-            if txt == "__TIMEOUT__" and self.btn_ai_listen.isChecked():
-                QTimer.singleShot(450, self.start_voice_command_listen)
+                if txt and txt != "__TIMEOUT__":
+                    self.lbl_ai_advice.setText(f"🤖 {txt}")
                 return
             self.btn_ai_listen.setChecked(False)
             self.btn_ai_listen.setText("🎙️ Mic: OFF")
-            if txt and txt != "__TIMEOUT__":
-                self.lbl_ai_advice.setText(f"🤖 {txt}")
-            return
-        # Stop after single crisp spoken turn so TTS doesn't loop into ambient TV/room noise; user can tap Mic anytime
-        self.btn_ai_listen.setChecked(False)
-        self.btn_ai_listen.setText("🎙️ Mic: OFF")
-        self._handle_ai_user_query(txt)
+            self._handle_ai_user_query(txt)
+        except Exception as exc:
+            self.btn_ai_listen.setChecked(False)
+            self.btn_ai_listen.setText("🎙️ Mic: OFF")
+            self.lbl_ai_advice.setText(f"🤖 Voice note: {str(exc)[:100]}")
 
     def _refresh_ai_screen_advice(self, speak: bool = False) -> None:
         advice, en_advice = analyze_in_app_screen_pair(self.stack.currentIndex(), self.current_scan, self.ai_memory)
@@ -1327,7 +1362,10 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText(f"Selected folder: {folder}. Click 'Scan Storage' to analyze.")
 
     def load_demo_phone(self) -> None:
-        demo_dir = Path(__file__).resolve().parents[1] / "demo_phone_storage"
+        if getattr(sys, "frozen", False):
+            demo_dir = Path(tempfile.gettempdir()) / "sd_demo_phone_storage"
+        else:
+            demo_dir = Path(__file__).resolve().parents[1] / "demo_phone_storage"
         created = create_demo_phone_storage(demo_dir)
         target = self.engine.create_folder_target(created, name="Sample Android Phone (Demo)")
         # Replace existing demo target if already added
