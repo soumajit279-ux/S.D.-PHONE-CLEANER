@@ -254,6 +254,7 @@ class UpdateCheckWorker(QThread):
 
 class UpdateApplyWorker(QThread):
     finished_apply = pyqtSignal(bool, str)
+    progress_pct = pyqtSignal(int, str)
 
     def __init__(self, zip_url: str, app_root: Path, exe_url: str | None = None) -> None:
         super().__init__()
@@ -261,9 +262,45 @@ class UpdateApplyWorker(QThread):
         self.app_root = app_root
         self.exe_url = exe_url
 
+    def _emit_progress(self, pct: int, downloaded: int, total: int) -> None:
+        dl_mb = downloaded / 1_048_576.0
+        if total > 0:
+            tot_mb = total / 1_048_576.0
+            detail = f"{pct}% ({dl_mb:.1f} / {tot_mb:.1f} MB)"
+        else:
+            detail = f"{dl_mb:.1f} MB downloaded"
+        self.progress_pct.emit(pct, detail)
+
     def run(self) -> None:
-        ok, msg = download_and_apply_update(self.zip_url, self.app_root, exe_url=self.exe_url)
+        ok, msg = download_and_apply_update(
+            self.zip_url,
+            self.app_root,
+            exe_url=self.exe_url,
+            progress_cb=self._emit_progress,
+        )
         self.finished_apply.emit(ok, msg)
+
+
+class InstallAppWorker(QThread):
+    finished_install = pyqtSignal(bool, str, object)
+    progress_pct = pyqtSignal(int, str)
+
+    def __init__(self, app_root: Path) -> None:
+        super().__init__()
+        self.app_root = app_root
+
+    def _emit_progress(self, pct: int, downloaded: int, total: int) -> None:
+        dl_mb = downloaded / 1_048_576.0
+        if total > 0:
+            tot_mb = total / 1_048_576.0
+            detail = f"{pct}% ({dl_mb:.1f} / {tot_mb:.1f} MB)"
+        else:
+            detail = f"{dl_mb:.1f} MB downloaded"
+        self.progress_pct.emit(pct, detail)
+
+    def run(self) -> None:
+        ok, msg, exe_dest = install_as_windows_app(self.app_root, progress_cb=self._emit_progress)
+        self.finished_install.emit(ok, msg, exe_dest)
 
 
 class VoiceListenWorker(QThread):
@@ -1210,33 +1247,42 @@ class MainWindow(QMainWindow):
             return
         app_root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
         self.btn_apply_update.setEnabled(False)
-        self.btn_apply_update.setText("⏳ Downloading...")
-        self.lbl_update_msg.setText(f"⏳ Downloading v{self.pending_update.latest_version} cleanly in background...")
+        self.btn_apply_update.setText("⏳ 0%...")
+        self.lbl_update_msg.setText(f"⏳ Downloading v{self.pending_update.latest_version} in background (0%)...")
         self.update_banner.setVisible(True)
-        self.lbl_status.setText("Downloading & applying update from GitHub...")
+        self.lbl_status.setText(f"Streaming v{self.pending_update.latest_version} update package...")
         self.apply_update_worker = UpdateApplyWorker(
             self.pending_update.zip_url,
             app_root,
             exe_url=getattr(self.pending_update, "exe_url", None),
         )
+        self.apply_update_worker.progress_pct.connect(self._on_apply_update_progress)
         self.apply_update_worker.finished_apply.connect(lambda ok, msg: self._on_apply_update_done(ok, msg, app_root))
         self.apply_update_worker.start()
 
+    def _on_apply_update_progress(self, pct: int, detail: str) -> None:
+        ver = self.pending_update.latest_version if self.pending_update else "latest"
+        self.btn_apply_update.setText(f"⏳ {pct}%")
+        self.lbl_update_msg.setText(f"⏳ Downloading v{ver} in background: {detail}")
+        self.lbl_status.setText(f"Background Update: {detail}")
+
+    def _finish_update_restart(self) -> None:
+        self.close()
+        QApplication.quit()
+
     def _on_apply_update_done(self, ok: bool, msg: str, app_root: Path) -> None:
         self.btn_apply_update.setEnabled(True)
-        self.btn_apply_update.setText("Apply Update")
+        self.btn_apply_update.setText("⬇ Update Now")
         if ok:
-            self.update_banner.setVisible(False)
             if msg == "__RESTARTING_FROZEN_EXE__":
-                QMessageBox.information(
-                    self,
-                    "Updating App",
-                    "Update downloaded! Closing now so Windows can replace & launch the new version automatically...",
-                )
+                ver = self.pending_update.latest_version if self.pending_update else "latest"
+                self.lbl_update_msg.setText(f"✅ v{ver} ready! Restarting cleanly now...")
+                self.lbl_status.setText(f"✅ Update v{ver} downloaded — swapping & relaunching automatically...")
+                self.listen_cancel_event.set()
                 self.voice_guide.stop()
-                self.close()
-                QApplication.quit()
+                QTimer.singleShot(350, self._finish_update_restart)
                 return
+            self.update_banner.setVisible(False)
             ans = QMessageBox.question(
                 self,
                 "Update Complete",
@@ -1256,18 +1302,30 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText(msg)
 
     def install_windows_app_flow(self) -> None:
+        if getattr(self, "install_app_worker", None) and self.install_app_worker.isRunning():
+            return
         app_root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
-        self.lbl_status.setText("Converting & installing standalone Windows 11 App...")
-        QApplication.processEvents()
-        ok, msg, exe_dest = install_as_windows_app(app_root)
-        self.lbl_status.setText(msg.splitlines()[0])
+        self.lbl_status.setText("⏳ Downloading & installing standalone Windows 11 App in background...")
+        self.install_app_worker = InstallAppWorker(app_root)
+        self.install_app_worker.progress_pct.connect(
+            lambda pct, detail: self.lbl_status.setText(f"Installing Windows 11 App: {detail}")
+        )
+        self.install_app_worker.finished_install.connect(self._on_install_app_done)
+        self.install_app_worker.start()
+
+    def _on_install_app_done(self, ok: bool, msg: str, exe_dest) -> None:
+        self.lbl_status.setText(msg.splitlines()[0] if msg else "Done")
         if ok:
-            if exe_dest and exe_dest.exists() and not getattr(sys, "frozen", False):
-                ans = QMessageBox.question(self, "Windows 11 App Installed", f"{msg}\n\nLaunch the standalone S.D.PHONE CLEANER Windows App now?")
+            if exe_dest and Path(exe_dest).exists() and not getattr(sys, "frozen", False):
+                ans = QMessageBox.question(
+                    self,
+                    "Windows 11 App Installed",
+                    f"{msg}\n\nLaunch the standalone S.D.PHONE CLEANER Windows App now?",
+                )
                 if ans == QMessageBox.StandardButton.Yes:
                     import subprocess
 
-                    subprocess.Popen([str(exe_dest)], cwd=str(exe_dest.parent))
+                    subprocess.Popen([str(exe_dest)], cwd=str(Path(exe_dest).parent))
                     self.close()
                     QApplication.quit()
             else:
@@ -1379,10 +1437,17 @@ class MainWindow(QMainWindow):
             self.open_data_usage_dialog()
         elif any(k in q for k in ("theft", "alarm", "থেফট", "অ্যালার্ম")):
             self.open_theft_alarm_dialog()
-        elif any(k in q for k in ("hack", "spy", "virus", "risk", "হ্যাক", "ভাইরাস")):
+        elif any(k in q for k in ("hack", "spy", "virus", "risk", "হ্যাক", "হেক", "ভাইরাস", "রিস্ক")):
             self.switch_page(4)
             if self.current_scan:
                 self.run_risk_file_scan()
+            else:
+                self.start_scan()
+        elif any(k in q for k in ("boost", "ram", "speed", "বুস্ট", "র‍্যাম", "বুট", "স্পিড")):
+            self.switch_page(4)
+            self._refresh_pc_metrics()
+        elif any(k in q for k in ("update", "আপডেট")):
+            self.check_for_updates(silent=False)
         elif any(k in q for k in ("scan", "optimis", "optimiz", "স্ক্যান", "অপ্টিমাইজ", "অপটিমাইজ")) and "dup" not in q and "photo" not in q:
             self.start_scan()
         elif any(k in q for k in ("photo", "pic", "ফটো", "ছবি")) and "dup" not in q:
@@ -1402,9 +1467,11 @@ class MainWindow(QMainWindow):
                 self._set_mic_button_visual(False)
                 return
             if not ok:
-                if txt in ("__TIMEOUT__", "__RETRY__"):
+                if txt in ("__TIMEOUT__", "__RETRY__", "__NETWORK__"):
                     if txt == "__RETRY__":
-                        self.lbl_ai_advice.setText("🎙️ শুনতে পাইনি বা পরিষ্কার আসেনি—আবার বলুন (মাইক চালু আছে)।")
+                        self.lbl_ai_advice.setText("🎙️ আরেকটু স্পষ্ট করে বলুন, শুনছি...")
+                    elif txt == "__NETWORK__":
+                        self.lbl_ai_advice.setText("🌐 ভয়েস রিকগনিশনে ইন্টারনেট প্রয়োজন—পুনরায় চেষ্টা চলছে বা নিচের বক্সে লিখুন।")
                     QTimer.singleShot(250, self._maybe_auto_relisten)
                     return
                 self.btn_ai_listen.setChecked(False)
@@ -2285,6 +2352,7 @@ class MainWindow(QMainWindow):
         )
 
     def closeEvent(self, event) -> None:
+        self.listen_cancel_event.set()
         self._stop_media()
         self.voice_guide.stop()
         if hasattr(self, "cyber_bg"):
@@ -2295,6 +2363,10 @@ class MainWindow(QMainWindow):
             self.jarvis_sidebar.stop_animation()
         if hasattr(self, "jarvis_safety"):
             self.jarvis_safety.stop_animation()
+        if getattr(self, "listen_worker", None) and self.listen_worker.isRunning():
+            self.listen_worker.wait(500)
+        if getattr(self, "apply_update_worker", None) and self.apply_update_worker.isRunning():
+            self.apply_update_worker.wait(400)
         if self.update_worker and self.update_worker.isRunning():
             self.update_worker.quit()
             self.update_worker.wait(800)

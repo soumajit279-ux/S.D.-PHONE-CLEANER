@@ -2,6 +2,7 @@ package com.sd.phonecleaner
 
 import android.app.ActivityManager
 import android.app.AppOpsManager
+import android.app.DownloadManager
 import android.app.usage.NetworkStatsManager
 import android.app.usage.StorageStatsManager
 import android.content.ContentUris
@@ -27,6 +28,7 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.util.Size
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1149,11 +1151,112 @@ suspend fun checkLatestRelease(
     }
 }
 
+private fun isValidDownloadedApk(file: File): Boolean {
+    if (!file.exists() || file.length() < 5_000_000L) return false
+    return try {
+        val magic = ByteArray(2)
+        FileInputStream(file).use { it.read(magic) }
+        magic[0].toInt() == 0x50 && magic[1].toInt() == 0x4B
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+private suspend fun resolveDirectApkUrl(startUrl: String): String {
+    var curUrl = startUrl
+    var hops = 0
+    while (hops < 6) {
+        val c = (URL(curUrl).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 20000
+            useCaches = false
+            setRequestProperty("User-Agent", "SD-PHONE-CLEANER")
+        }
+        val code = c.responseCode
+        if (code in 300..399) {
+            val loc = c.getHeaderField("Location")
+            c.disconnect()
+            if (loc.isNullOrBlank()) break
+            curUrl = URL(URL(curUrl), loc).toString()
+            hops++
+        } else {
+            c.disconnect()
+            break
+        }
+    }
+    return curUrl
+}
+
 suspend fun downloadApkUpdateFile(
     context: Context,
     url: String,
     onProgress: (Int) -> Unit
 ): File? = withContext(Dispatchers.IO) {
+    // 1. Primary path: Android OS DownloadManager (survives background/minimized app + shows system status progress)
+    try {
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        val extDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        if (dm != null && extDir != null) {
+            extDir.mkdirs()
+            val dmFile = File(extDir, "SD_PHONE_CLEANER_update.apk")
+            if (dmFile.exists()) dmFile.delete()
+            val resolvedUrl = resolveDirectApkUrl(url)
+            val req = DownloadManager.Request(Uri.parse(resolvedUrl)).apply {
+                setTitle("S.D.PHONE CLEANER Update")
+                setDescription("Downloading verified APK update...")
+                setMimeType("application/vnd.android.package-archive")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(true)
+                addRequestHeader("User-Agent", "SD-PHONE-CLEANER")
+                setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, "SD_PHONE_CLEANER_update.apk")
+            }
+            val downloadId = dm.enqueue(req)
+            val deadline = System.currentTimeMillis() + 240_000L
+            var lastPct = -1
+            while (System.currentTimeMillis() < deadline) {
+                val cursor = dm.query(DownloadManager.Query().setFilterById(downloadId))
+                var status = DownloadManager.STATUS_PENDING
+                var downloaded = 0L
+                var total = 0L
+                cursor?.use { c ->
+                    if (c.moveToFirst()) {
+                        val stIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                        val dlIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                        val totIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                        if (stIdx >= 0) status = c.getInt(stIdx)
+                        if (dlIdx >= 0) downloaded = c.getLong(dlIdx)
+                        if (totIdx >= 0) total = c.getLong(totIdx)
+                    }
+                }
+                if (total > 0L) {
+                    val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                    if (pct != lastPct) {
+                        lastPct = pct
+                        withContext(Dispatchers.Main) { onProgress(pct) }
+                    }
+                }
+                if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                    withContext(Dispatchers.Main) { onProgress(100) }
+                    if (isValidDownloadedApk(dmFile)) {
+                        return@withContext dmFile
+                    }
+                    dmFile.delete()
+                    break
+                }
+                if (status == DownloadManager.STATUS_FAILED) {
+                    dm.remove(downloadId)
+                    break
+                }
+                delay(350)
+            }
+        }
+    } catch (_: Throwable) {
+    }
+
+    // 2. Resilient fallback: direct streaming HttpURLConnection to FileProvider path
     try {
         var curUrl = url
         var conn: HttpURLConnection? = null
@@ -1163,7 +1266,7 @@ suspend fun downloadApkUpdateFile(
                 instanceFollowRedirects = false
                 requestMethod = "GET"
                 connectTimeout = 15000
-                readTimeout = 30000
+                readTimeout = 45000
                 useCaches = false
                 setRequestProperty("User-Agent", "SD-PHONE-CLEANER")
             }
@@ -1184,7 +1287,8 @@ suspend fun downloadApkUpdateFile(
             activeConn.disconnect()
             return@withContext null
         }
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val dir = (context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: File(context.cacheDir, "updates")).apply { mkdirs() }
         val tmp = File(dir, "SD_PHONE_CLEANER_tmp.apk")
         val finalApk = File(dir, "SD_PHONE_CLEANER_update.apk")
         if (tmp.exists()) tmp.delete()
@@ -1193,7 +1297,7 @@ suspend fun downloadApkUpdateFile(
         var lastPct = -1
         activeConn.inputStream.use { inp ->
             FileOutputStream(tmp).use { out ->
-                val buf = ByteArray(16384)
+                val buf = ByteArray(32768)
                 while (true) {
                     val n = inp.read(buf)
                     if (n <= 0) break
@@ -1210,13 +1314,7 @@ suspend fun downloadApkUpdateFile(
             }
         }
         activeConn.disconnect()
-        if (!tmp.exists() || tmp.length() < 5_000_000L) {
-            tmp.delete()
-            return@withContext null
-        }
-        val magic = ByteArray(2)
-        FileInputStream(tmp).use { it.read(magic) }
-        if (magic[0].toInt() != 0x50 || magic[1].toInt() != 0x4B) {
+        if (!isValidDownloadedApk(tmp)) {
             tmp.delete()
             return@withContext null
         }

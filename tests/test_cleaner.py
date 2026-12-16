@@ -71,8 +71,8 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.3.16"), _parse_semver("4.3.15"))
-        self.assertEqual(APP_VERSION, "4.3.16")
+        self.assertGreater(_parse_semver("4.3.17"), _parse_semver("4.3.16"))
+        self.assertEqual(APP_VERSION, "4.3.17")
         self.assertEqual(clean_spoken_name("Soumajit279"), "Soumajit")
         self.assertEqual(clean_spoken_name("", "soumajit279@gmail.com"), "Soumajit")
         mem = AIBrainMemory(user_name="Soumajit279", language="bn", total_freed_lifetime=2048)
@@ -207,6 +207,51 @@ class TestSDPhoneCleaner(unittest.TestCase):
         r_zip = client.get("/download/windows")
         self.assertEqual(r_zip.status_code, 200)
         self.assertEqual(r_zip.headers["content-type"], "application/zip")
+
+    def test_streaming_updater_and_windows_ai_commands(self) -> None:
+        import http.server
+        import threading
+        from core.updater import _http_download_to_file
+        from core.voice_assistant import build_vip_voice_reply
+
+        payload = b"MZ" + (b"SD_TEST_PAYLOAD" * 2048)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/app.exe"
+            dest = Path(self.tmp.name) / "stream_out.exe"
+            seen_pct: list[int] = []
+            ok, nbytes, err = _http_download_to_file(
+                url,
+                dest,
+                timeout=10,
+                progress_cb=lambda pct, _dl, _tot: seen_pct.append(pct),
+            )
+            self.assertTrue(ok, err)
+            self.assertEqual(nbytes, len(payload))
+            self.assertEqual(dest.read_bytes(), payload)
+            self.assertIn(100, seen_pct)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        r_boost = build_vip_voice_reply("সিস্টেম বুস্ট করো", language="bn")
+        self.assertIn("বুস্ট", r_boost[0])
+        self.assertEqual(r_boost[2], 4)
+        r_hear = build_vip_voice_reply("আমার কথা শুনতে পাচ্ছো?", language="bn")
+        self.assertIn("শুনতে পাচ্ছি", r_hear[0])
 
 
 if __name__ == "__main__":

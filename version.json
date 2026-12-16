@@ -1,11 +1,11 @@
 {
-  "version": "4.3.16",
-  "version_code": 25,
-  "android_build": 36,
-  "android_version": "4.3.16",
-  "title": "S.D.PHONE CLEANER v4.3.16 — Fixed In-App Auto-Update & Package Installer on Android + Windows 11",
-  "notes": "Fixes Android 'App not installed as package appears to be invalid' by enabling V1+V2 APK signing (sd_release.p12) and downloading + verifying the APK directly inside the app via FileProvider & REQUEST_INSTALL_PACKAGES; fixes Windows 11 frozen .exe self-replacement with non-blocking UpdateApplyWorker, 25-second PyInstaller unlock retries, and native Windows Start Search & Control Panel registration.",
+  "version": "4.3.17",
+  "version_code": 26,
+  "android_build": 37,
+  "android_version": "4.3.17",
+  "title": "S.D.PHONE CLEANER v4.3.17 — Background Streaming Auto-Update + Fixed Windows AI Voice Recognition",
+  "notes": "Upgrades Windows 11 auto-update to chunked disk streaming with live %/MB progress, automatic retry, and non-blocking self-replacing restart; upgrades Android auto-update to native OS DownloadManager so APK updates download reliably in the background; bundles PortAudio + flac-win32 inside the Windows .exe with adaptive low-noise mic VAD, linear resampling, and automatic gain boost for crystal-clear speech recognition.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.16/S.D.PHONE_CLEANER_Windows11_App.exe",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.16/SD_PHONE_CLEANER.apk"
+  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.17/S.D.PHONE_CLEANER_Windows11_App.exe",
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.17/SD_PHONE_CLEANER.apk"
 }

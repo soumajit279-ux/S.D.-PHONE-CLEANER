@@ -14,13 +14,14 @@ import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 try:
     import requests as _requests
 except ImportError:
     _requests = None
 
-APP_VERSION = "4.3.16"
+APP_VERSION = "4.3.17"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
 WIN_EXE_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/S.D.PHONE_CLEANER_Windows11_App.exe"
@@ -138,7 +139,95 @@ def _register_windows_app_entry(target_exe: Path, icon_path: Path) -> None:
         pass
 
 
-def install_as_windows_app(app_root: str | Path, icon_path: str | Path | None = None) -> tuple[bool, str, Path | None]:
+def _http_download_to_file(
+    url: str,
+    dest_path: Path,
+    timeout: int = 180,
+    progress_cb: Callable[[int, int, int], None] | None = None,
+    attempts: int = 2,
+) -> tuple[bool, int, str]:
+    """Stream a large asset to disk in 64 KB chunks with retry and progress callbacks (no giant RAM spike)."""
+    headers = {"User-Agent": "SD-PHONE-CLEANER", "Cache-Control": "no-cache, no-store", "Pragma": "no-cache"}
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    part_path = dest_path.with_name(dest_path.name + ".part")
+    last_err = "Download failed"
+    for attempt in range(max(1, attempts)):
+        downloaded = 0
+        total = 0
+        last_pct = -1
+        last_emit_bytes = 0
+        try:
+            if part_path.exists():
+                part_path.unlink()
+            if _requests is not None:
+                with _requests.get(url, timeout=(15, timeout), headers=headers, stream=True) as resp:
+                    if resp.status_code != 200:
+                        last_err = f"HTTP {resp.status_code}"
+                        continue
+                    try:
+                        total = int(resp.headers.get("Content-Length") or 0)
+                    except (TypeError, ValueError):
+                        total = 0
+                    with open(part_path, "wb") as fh:
+                        for chunk in resp.iter_content(chunk_size=65536):
+                            if not chunk:
+                                continue
+                            fh.write(chunk)
+                            downloaded += len(chunk)
+                            if progress_cb is not None:
+                                pct = min(100, int((downloaded * 100) / total)) if total > 0 else 0
+                                if (total > 0 and pct != last_pct) or (downloaded - last_emit_bytes >= 262144):
+                                    last_pct = pct
+                                    last_emit_bytes = downloaded
+                                    progress_cb(pct, downloaded, total)
+            else:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    status = int(getattr(resp, "status", 200))
+                    if status != 200:
+                        last_err = f"HTTP {status}"
+                        continue
+                    try:
+                        total = int(resp.headers.get("Content-Length") or 0)
+                    except (TypeError, ValueError):
+                        total = 0
+                    with open(part_path, "wb") as fh:
+                        while True:
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            fh.write(chunk)
+                            downloaded += len(chunk)
+                            if progress_cb is not None:
+                                pct = min(100, int((downloaded * 100) / total)) if total > 0 else 0
+                                if (total > 0 and pct != last_pct) or (downloaded - last_emit_bytes >= 262144):
+                                    last_pct = pct
+                                    last_emit_bytes = downloaded
+                                    progress_cb(pct, downloaded, total)
+            if downloaded <= 0 or (total > 0 and downloaded < total):
+                last_err = f"Incomplete download ({downloaded}/{total} bytes)"
+                continue
+            if progress_cb is not None:
+                progress_cb(100, downloaded, total or downloaded)
+            os.replace(part_path, dest_path)
+            return True, downloaded, ""
+        except Exception as exc:
+            last_err = str(exc) or f"Attempt {attempt + 1} failed"
+            time.sleep(0.6)
+        finally:
+            try:
+                if part_path.exists():
+                    part_path.unlink()
+            except OSError:
+                pass
+    return False, 0, last_err
+
+
+def install_as_windows_app(
+    app_root: str | Path,
+    icon_path: str | Path | None = None,
+    progress_cb: Callable[[int, int, int], None] | None = None,
+) -> tuple[bool, str, Path | None]:
     """Download standalone Windows .exe (or pin current launcher) to %LOCALAPPDATA% + Desktop, Start Menu & Apps."""
     install_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "S.D.PHONE CLEANER"
     install_dir.mkdir(parents=True, exist_ok=True)
@@ -159,18 +248,31 @@ def install_as_windows_app(app_root: str | Path, icon_path: str | Path | None = 
         return True, f"Installed Windows App cleanly to Desktop, Start Menu & Installed Apps!\nPath: {exe_dest}", exe_dest
 
     try:
-        status, raw_exe = _http_get_bytes(WIN_EXE_URL, timeout=180)
-        if status == 200 and len(raw_exe) > 5_000_000 and raw_exe[:2] == b"MZ":
-            tmp = exe_dest.with_name("S.D.PHONE_CLEANER_new.exe")
-            tmp.write_bytes(raw_exe)
-            os.replace(tmp, exe_dest)
-            _create_windows_shortcuts(exe_dest, ico_path)
-            _register_windows_app_entry(exe_dest, ico_path)
-            return (
-                True,
-                f"Converted & Installed standalone Windows 11 App!\nDesktop, Start Menu & Control Panel entries created.\nLocation: {exe_dest}",
-                exe_dest,
-            )
+        dl_src = WIN_EXE_URL
+        try:
+            st_v, raw_v = _http_get_bytes(f"{VERSION_JSON_URL}?cb={int(time.time())}", timeout=8)
+            if st_v == 200:
+                vj = json.loads(raw_v.decode("utf-8"))
+                if vj.get("win_exe_url"):
+                    dl_src = str(vj["win_exe_url"])
+        except Exception:
+            pass
+        tmp = exe_dest.with_name("S.D.PHONE_CLEANER_new.exe")
+        ok_dl, dl_bytes, _err = _http_download_to_file(dl_src, tmp, timeout=180, progress_cb=progress_cb)
+        if ok_dl and dl_bytes > 5_000_000 and tmp.exists():
+            with open(tmp, "rb") as chk:
+                hdr = chk.read(2)
+            if hdr == b"MZ":
+                os.replace(tmp, exe_dest)
+                _create_windows_shortcuts(exe_dest, ico_path)
+                _register_windows_app_entry(exe_dest, ico_path)
+                return (
+                    True,
+                    f"Converted & Installed standalone Windows 11 App!\nDesktop, Start Menu & Control Panel entries created.\nLocation: {exe_dest}",
+                    exe_dest,
+                )
+        if tmp.exists():
+            tmp.unlink()
     except Exception:
         pass
 
@@ -190,22 +292,37 @@ def install_as_windows_app(app_root: str | Path, icon_path: str | Path | None = 
     return False, "Could not locate app launcher.", None
 
 
-def download_and_apply_update(zip_url: str, app_root: str | Path, exe_url: str | None = None) -> tuple[bool, str]:
-    """Download latest Windows 11 update (supports both frozen .exe self-replace with lock-retry and portable ZIP)."""
+def download_and_apply_update(
+    zip_url: str,
+    app_root: str | Path,
+    exe_url: str | None = None,
+    progress_cb: Callable[[int, int, int], None] | None = None,
+) -> tuple[bool, str]:
+    """Download latest Windows 11 update (streaming chunked download + lock-safe .exe self-replace or portable ZIP)."""
     if getattr(sys, "frozen", False):
         cur_exe = Path(sys.executable)
         dl_url = exe_url or WIN_EXE_URL
         try:
-            status, raw_exe = _http_get_bytes(dl_url, timeout=180)
-            if status != 200 or len(raw_exe) < 5_000_000 or raw_exe[:2] != b"MZ":
-                return False, f"Invalid or incomplete app update download (HTTP {status}, {len(raw_exe)} bytes)."
             new_exe = cur_exe.with_name("S.D.PHONE_CLEANER_upd.exe")
-            new_exe.write_bytes(raw_exe)
-            bat = Path(tempfile.gettempdir()) / f"sd_swap_{os.getpid()}.bat"
+            ok_dl, dl_bytes, dl_err = _http_download_to_file(dl_url, new_exe, timeout=180, progress_cb=progress_cb)
+            if not ok_dl or dl_bytes < 5_000_000 or not new_exe.exists():
+                return False, f"Incomplete app update download ({dl_err}, {dl_bytes} bytes)."
+            with open(new_exe, "rb") as chk:
+                hdr = chk.read(2)
+            if hdr != b"MZ":
+                try:
+                    new_exe.unlink()
+                except OSError:
+                    pass
+                return False, "Downloaded Windows update package failed signature header validation."
+            old_pid = os.getpid()
+            bat = Path(tempfile.gettempdir()) / f"sd_swap_{old_pid}.bat"
             bat.write_text(
                 "@echo off\n"
                 "setlocal\n"
-                "for /l %%i in (1,1,25) do (\n"
+                f'attrib -r "{cur_exe}" >nul 2>&1\n'
+                "for /l %%i in (1,1,45) do (\n"
+                "  if %%i==12 taskkill /F /PID " + str(old_pid) + " >nul 2>&1\n"
                 f'  move /y "{new_exe}" "{cur_exe}" >nul 2>&1 && goto :replaced\n'
                 "  timeout /t 1 /nobreak >nul\n"
                 ")\n"
@@ -221,13 +338,14 @@ def download_and_apply_update(zip_url: str, app_root: str | Path, exe_url: str |
             return False, f"Update error: {exc}"
 
     root = Path(app_root)
+    tmp_zip = Path(tempfile.gettempdir()) / f"sd_update_{os.getpid()}.zip"
     try:
-        status, raw_zip = _http_get_bytes(zip_url, timeout=60)
-        if status != 200:
-            return False, f"Download failed (HTTP {status})"
+        ok_dl, dl_bytes, dl_err = _http_download_to_file(zip_url, tmp_zip, timeout=90, progress_cb=progress_cb)
+        if not ok_dl or dl_bytes < 10_000 or not tmp_zip.exists():
+            return False, f"Download failed ({dl_err})"
 
         updated_count = 0
-        with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+        with zipfile.ZipFile(tmp_zip, "r") as zf:
             members = [m for m in zf.namelist() if m and not m.endswith("/")]
             if not members:
                 return False, "Empty update archive"
@@ -261,3 +379,9 @@ def download_and_apply_update(zip_url: str, app_root: str | Path, exe_url: str |
         return True, f"Updated {updated_count} files successfully! Click Yes to restart the updated app."
     except Exception as exc:
         return False, f"Update error: {exc}"
+    finally:
+        try:
+            if tmp_zip.exists():
+                tmp_zip.unlink()
+        except OSError:
+            pass

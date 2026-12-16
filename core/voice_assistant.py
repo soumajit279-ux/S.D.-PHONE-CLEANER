@@ -9,6 +9,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -299,7 +300,7 @@ class WindowsVoiceGuide:
                 block_frames = max(160, int(sr * 0.05))
                 start_t = time.monotonic()
                 echo_samples: list[float] = []
-                gate = 820.0
+                gate = 520.0
                 hot = 0
                 triggered = False
                 with sd.RawInputStream(device=dev_arg, samplerate=sr, channels=1, dtype="int16", blocksize=block_frames) as stream:
@@ -311,17 +312,17 @@ class WindowsVoiceGuide:
                             break
                         data, _ov = stream.read(block_frames)
                         elapsed = time.monotonic() - start_t
-                        if elapsed < 0.50:
+                        if elapsed < 0.40:
                             continue
                         rms = _pcm16_rms(bytes(data))
-                        if elapsed < 0.75:
+                        if elapsed < 0.65:
                             echo_samples.append(rms)
                             base = sum(echo_samples) / max(1, len(echo_samples))
-                            gate = max(820.0, base * 2.25)
+                            gate = max(520.0, base * 1.90)
                             continue
                         if rms >= gate:
                             hot += 1
-                            if hot >= 3:
+                            if hot >= 2:
                                 triggered = True
                                 break
                         else:
@@ -605,10 +606,10 @@ def _record_mic_wav_vad(
         hot_blocks = 0
         silent_blocks = 0
         max_blocks = max(20, int(max_sec / block_dur))
-        wait_limit_blocks = max(15, int(6.5 / block_dur))
+        wait_limit_blocks = max(18, int(6.8 / block_dur))
 
         ambient_samples: list[float] = []
-        speech_gate = 135.0
+        speech_gate = 70.0
         with sd.RawInputStream(device=dev_arg, samplerate=use_sr, channels=1, dtype="int16", blocksize=block_frames) as stream:
             for idx in range(max_blocks):
                 if cancel_event is not None and cancel_event.is_set():
@@ -619,18 +620,18 @@ def _record_mic_wav_vad(
                 if idx < 2 and not heard_voice:
                     ambient_samples.append(rms)
                     avg_amb = sum(ambient_samples) / len(ambient_samples)
-                    speech_gate = max(135.0, avg_amb * 2.5)
+                    speech_gate = max(65.0, min(280.0, avg_amb * 1.95))
                     pre_roll.append(raw)
                     continue
                 if not heard_voice:
                     pre_roll.append(raw)
-                    if len(pre_roll) > 4:
+                    if len(pre_roll) > 8:
                         pre_roll.pop(0)
                     if rms >= speech_gate:
                         hot_blocks += 1
                     else:
                         hot_blocks = 0
-                    if hot_blocks >= 2 or rms >= max(280.0, speech_gate * 1.4):
+                    if hot_blocks >= 2 or rms >= max(115.0, speech_gate * 1.25):
                         heard_voice = True
                         silent_blocks = 0
                         captured_blocks.extend(pre_roll)
@@ -639,11 +640,11 @@ def _record_mic_wav_vad(
                         return (False, "__TIMEOUT__")
                 else:
                     captured_blocks.append(raw)
-                    if rms >= speech_gate * 0.85:
+                    if rms >= speech_gate * 0.80:
                         silent_blocks = 0
                     else:
                         silent_blocks += 1
-                        if silent_blocks >= 12 and len(captured_blocks) >= 10:
+                        if silent_blocks >= 12 and len(captured_blocks) >= 8:
                             break
 
         if cancel_event is not None and cancel_event.is_set():
@@ -652,18 +653,29 @@ def _record_mic_wav_vad(
             return (False, "__TIMEOUT__")
 
         full_pcm = b"".join(captured_blocks)
-        if use_sr != target_sr and full_pcm:
-            src_arr = array.array("h")
-            usable = len(full_pcm) - (len(full_pcm) % 2)
-            src_arr.frombytes(full_pcm[:usable])
+        src_arr = array.array("h")
+        usable = len(full_pcm) - (len(full_pcm) % 2)
+        src_arr.frombytes(full_pcm[:usable])
+        if use_sr != target_sr and src_arr:
             step = use_sr / float(target_sr)
             out_arr = array.array("h")
             pos = 0.0
             n = len(src_arr)
-            while int(pos) < n:
-                out_arr.append(src_arr[int(pos)])
+            while int(pos) < n - 1:
+                i0 = int(pos)
+                frac = pos - i0
+                val = int(src_arr[i0] + (src_arr[i0 + 1] - src_arr[i0]) * frac)
+                out_arr.append(max(-32767, min(32767, val)))
                 pos += step
-            full_pcm = out_arr.tobytes()
+            src_arr = out_arr
+
+        # Soft automatic gain boost so quiet laptop Realtek mics recognize accurately in STT
+        if src_arr:
+            peak = max(abs(x) for x in src_arr)
+            if 100 < peak < 9000:
+                gain = min(8.0, 14000.0 / float(peak))
+                src_arr = array.array("h", (max(-32767, min(32767, int(x * gain))) for x in src_arr))
+            full_pcm = src_arr.tobytes()
 
         buf = io.BytesIO() if "io" in globals() else __import__("io").BytesIO()
         with wave.open(buf, "wb") as wf:
@@ -698,13 +710,17 @@ def _record_mic_wav_vad(
                 0,
             )
             winmm.mciSendStringW(f"record {alias}", None, 0, 0)
-            time.sleep(min(4.2, max(2.0, max_sec)))
+            rec_deadline = time.monotonic() + min(3.8, max(2.2, max_sec))
+            while time.monotonic() < rec_deadline:
+                if cancel_event is not None and cancel_event.is_set():
+                    return (False, "__CANCELLED__")
+                time.sleep(0.15)
             winmm.mciSendStringW(f"stop {alias}", None, 0, 0)
             winmm.mciSendStringW(f'save {alias} "{wav_path}"', None, 0, 0)
             winmm.mciSendStringW(f"close {alias}", None, 0, 0)
             if os.path.exists(wav_path):
                 data = Path(wav_path).read_bytes()
-                if len(data) > 44 and _pcm16_rms(data[44:]) < 220.0:
+                if len(data) > 44 and _pcm16_rms(data[44:]) < 65.0:
                     return (False, "__TIMEOUT__")
                 return (True, data)
         except Exception as exc:
@@ -744,12 +760,27 @@ def listen_windows_voice_command(
         import io
         import speech_recognition as sr  # type: ignore
 
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            sr_bin_dir = os.path.join(meipass, "speech_recognition")
+            if os.path.isdir(sr_bin_dir) and sr_bin_dir not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = sr_bin_dir + os.pathsep + os.environ.get("PATH", "")
+
         rec = sr.Recognizer()
         with sr.AudioFile(io.BytesIO(wav_or_err)) as source:
             audio = rec.record(source)
 
         primary_bcp = BCP47_LOCALE.get(language, "en-IN")
-        for try_lang in ([primary_bcp, "en-IN"] if primary_bcp != "en-IN" else [primary_bcp]):
+        try_order = [primary_bcp]
+        if language == "bn":
+            try_order = ["bn-IN", "bn-BD", "en-IN"]
+        elif language == "en":
+            try_order = ["en-IN", "en-US"]
+        elif primary_bcp != "en-IN":
+            try_order.append("en-IN")
+
+        saw_req_err = False
+        for try_lang in try_order:
             try:
                 text = rec.recognize_google(audio, language=try_lang)
                 if text and text.strip():
@@ -757,7 +788,10 @@ def listen_windows_voice_command(
             except sr.UnknownValueError:
                 continue
             except sr.RequestError:
-                return (False, "__RETRY__")
+                saw_req_err = True
+                continue
+        if saw_req_err:
+            return (False, "__NETWORK__")
         return (False, "__RETRY__")
     except ImportError:
         return (False, "Speech module missing — click 'Update' or 'Install App' for latest release.")
@@ -1019,7 +1053,11 @@ def build_vip_voice_reply(
         return (bn_r if lang == "bn" else hi_r if lang == "hi" else en_r, en_r, None, None)
 
     # 3. Warm human Greeting / Mic check
-    if any(k in q for k in ("hear", "hello", "hi ", "hey", "কেমন আছ", "কী খবর", "ভালো আছ", "শুনতে", "হ্যালো", "কেমন", "শুনছ", "how are you")):
+    if any(k in q for k in (
+        "hear", "hello", "hi ", "hey", "কেমন আছ", "কী খবর", "ভালো আছ",
+        "শুনতে", "হ্যালো", "কেমন", "শুনছ", "কথা বল", "উত্তর দাও", "জবাব দাও", "আছো", "হাই",
+        "how are you",
+    )):
         en_g = f"I'm doing great, {who}and I can hear you clearly! What can I help you check?"
         bn_g = f"আমি বেশ ভালো আছি! একদম পরিষ্কার শুনতে পাচ্ছি—বলুন কী সাহায্য করতে পারি?"
         hi_g = f"मैं बिल्कुल ठीक हूँ और साफ़ सुन रहा हूँ! बताइए कैसे मदद करूँ?"
@@ -1208,6 +1246,16 @@ def build_vip_voice_reply(
 
     if any(k in q for k in ("lock", "privacy", "permission", "লক", "প্রাইভেসি", "পারমিশন")):
         return ("অ্যাপ লক ও প্রাইভেসি পারমিশন টুল খুলছি।" if lang == "bn" else "Opening Privacy & App Lock tools.", "Opening Privacy tools.", 0, None)
+
+    if any(k in q for k in ("boost", "ram", "speed", "বুস্ট", "র‍্যাম", "বুট", "ফাস্ট", "স্পিড", "স্লো", "হ্যাং")):
+        return (
+            "এখনই সিস্টেম বুস্ট ও টেম্পোরারি মেমোরি অপ্টিমাইজ করছি।"
+            if lang == "bn"
+            else "Running System Boost and freeing temporary memory cache now.",
+            "Running System Boost right now.",
+            4,
+            None,
+        )
 
     if any(k in q for k in ("apk", "update", "jarvis", "hud", "qr", "আপডেট", "সিকিউরিটি")):
         return ("রিস্ক স্ক্যানার ও অটো-আপডেট সেকশন খুলে দিচ্ছি।" if lang == "bn" else "Opening Boost, Risk and Updates.", "Opening Risk and Updates.", 4, None)

@@ -330,7 +330,7 @@ private fun buildAppsSummaryReply(apps: List<InstalledAppInfo>, langCode: String
         else " Largest app is ${biggest.appName} (${formatBytes(biggest.approxSizeBytes)})."
     } else ""
     return if (langCode == "bn") {
-        "আপনার ফোনে মোট ${userApps.size}টি ইউজার অ্যাপ এবং ${sysCount}টি সিস্টেম অ্যাপ রয়েছে—যেমন $topNames।$bigStr অ্যাপ তালিকা খুলে দিয়েছি।"
+        "আপনার ফোনে মোট ${userApps.size}টি ইউজার অ্যাপ এবং ${sysCount}টি সিস্টেম অ্যাপ রয়েছে—যেমন ${topNames}।$bigStr অ্যাপ তালিকা খুলে দিয়েছি।"
     } else {
         "You have ${userApps.size} user apps and ${sysCount} system apps installed, including $topNames.$bigStr Opening App Manager."
     }
@@ -376,7 +376,7 @@ private fun buildSpaceBreakdownReply(
         val bigF = if (topItem != null) " সবচেয়ে বড় ফাইল হলো ${topItem.name} (${formatBytes(topItem.sizeBytes)})।" else ""
         val dupNote = if (dupRec > 0L) " ডুপ্লিকেট মুছলে ${formatBytes(dupRec)} খালি হবে।" else ""
         val appNote = if (otherSys > 500_000_000L) " এছাড়া ইনস্টল করা অ্যাপ ও সিস্টেমে প্রায় ${formatBytes(otherSys)} রয়েছে।" else ""
-        return "আপনার ফোনে মোট $used জায়গা ভর্তি। ফাইলের মধ্যে সবচেয়ে বেশি জায়গা নিয়েছে ${top1.first} (${formatBytes(top1.second)})$sec।$bigF$appNote$dupNote এখন $free ফাঁকা আছে।"
+        return "আপনার ফোনে মোট $used জায়গা ভর্তি। ফাইলের মধ্যে সবচেয়ে বেশি জায়গা নিয়েছে ${top1.first} (${formatBytes(top1.second)})${sec}।$bigF$appNote$dupNote এখন $free ফাঁকা আছে।"
     }
     if (labelsEn.isEmpty()) {
         return "Your phone is currently using $used with $free free. Installed apps and system storage are using most of it right now."
@@ -1711,6 +1711,8 @@ fun SDPhoneCleanerApp() {
                                 optimising = optimising,
                                 scanStatus = scanStatus,
                                 availableUpdate = availableUpdate,
+                                downloadingUpdate = downloadingUpdate,
+                                downloadUpdatePct = downloadUpdatePct,
                                 updateCheckMessage = updateCheckMessage,
                                 onOpenUpdate = { showUpdateDialog = true },
                                 onOptimise = { runOptimiseFlow() },
@@ -1990,14 +1992,21 @@ fun SDPhoneCleanerApp() {
                             updateDownloadError = null
                             downloadingUpdate = true
                             downloadUpdatePct = 0
+                            updateCheckMessage = "⏳ Downloading update in background (0%)..."
                             scope.launch {
                                 val file = downloadApkUpdateFile(context, upd.downloadUrl) { pct ->
                                     downloadUpdatePct = pct
+                                    if (downloadingUpdate) {
+                                        updateCheckMessage = "⏳ Downloading update in background ($pct%)..."
+                                    }
                                 }
                                 downloadingUpdate = false
                                 if (file == null) {
                                     updateDownloadError = "Direct download failed — tap Browser below or check internet."
+                                    updateCheckMessage = "⚠️ Update download interrupted — tap to retry"
+                                    showUpdateDialog = true
                                 } else {
+                                    updateCheckMessage = "✅ Update downloaded! Tap to install now"
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
                                         pendingInstallApk = file
                                         try {
@@ -2033,10 +2042,9 @@ fun SDPhoneCleanerApp() {
                         }) { Text("Browser") }
                     }
                     TextButton(onClick = {
-                        checkingUpdate = false
-                        downloadingUpdate = false
+                        // Hide dialog WITHOUT cancelling background download!
                         showUpdateDialog = false
-                    }) { Text(if (checkingUpdate || downloadingUpdate) "Hide" else "Close") }
+                    }) { Text(if (checkingUpdate || downloadingUpdate) "Run in Background" else "Close") }
                 }
             }
         )
@@ -2219,6 +2227,8 @@ private fun OverviewHubScreen(
     optimising: Boolean,
     scanStatus: String,
     availableUpdate: UpdateInfo?,
+    downloadingUpdate: Boolean,
+    downloadUpdatePct: Int,
     updateCheckMessage: String?,
     onOpenUpdate: () -> Unit,
     onOptimise: () -> Unit,
@@ -2255,8 +2265,17 @@ private fun OverviewHubScreen(
                     Icon(Icons.Rounded.NewReleases, contentDescription = null, tint = SafeGreen)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Update Ready: ${upd.title}", fontWeight = FontWeight.Bold, color = Color(0xFF065F46), fontSize = 13.sp)
-                        Text("Tap to download latest version", fontSize = 11.sp, color = Color(0xFF047857))
+                        Text(
+                            if (downloadingUpdate) "Downloading Update ($downloadUpdatePct%)..." else "Update Ready: ${upd.title}",
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF065F46),
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            if (downloadingUpdate) "Running safely in background — installer opens when ready" else "Tap to download latest version",
+                            fontSize = 11.sp,
+                            color = Color(0xFF047857)
+                        )
                     }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = SafeGreen)
                 }
