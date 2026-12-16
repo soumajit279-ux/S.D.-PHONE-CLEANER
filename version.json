@@ -1,11 +1,11 @@
 {
-  "version": "4.3.18",
-  "version_code": 27,
-  "android_build": 38,
-  "android_version": "4.3.18",
-  "title": "S.D.PHONE CLEANER v4.3.18 — Human-Voice-Only AI Noise Filtering (Cough & Knock Immune) + Improved Windows Voice Recognition",
-  "notes": "Upgrades AI Barge-In & VAD on both Windows 11 and Android with pitch-periodicity + spectral speech classification so coughs, table knocks, and mouse clicks no longer interrupt AI playback or prematurely restart voice listening. Also extends Windows Always-On sentence capture patience, adds Smart Scan Bengali ASR variants, and retains streaming DownloadManager background updates.",
+  "version": "4.3.19",
+  "version_code": 28,
+  "android_build": 39,
+  "android_version": "4.3.19",
+  "title": "S.D.PHONE CLEANER v4.3.19 — Persistent AI Conversation Recall + 4x Faster Windows Parallel Downloader",
+  "notes": "Adds persistent multi-turn AI conversation memory on both Windows 11 and Android so asking what you said earlier or previous questions recalls the actual recent exchange. Upgrades Windows updates to 4-thread HTTP Range parallel downloads (with 512 KB chunks) and trims unused Qt/stdlib PyInstaller modules for faster Windows downloads.",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.18/S.D.PHONE_CLEANER_Windows11_App.exe",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.18/SD_PHONE_CLEANER.apk"
+  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.19/S.D.PHONE_CLEANER_Windows11_App.exe",
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.19/SD_PHONE_CLEANER.apk"
 }

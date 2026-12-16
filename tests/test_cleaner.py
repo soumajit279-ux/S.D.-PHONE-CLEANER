@@ -71,8 +71,8 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.3.18"), _parse_semver("4.3.17"))
-        self.assertEqual(APP_VERSION, "4.3.18")
+        self.assertGreater(_parse_semver("4.3.19"), _parse_semver("4.3.18"))
+        self.assertEqual(APP_VERSION, "4.3.19")
         self.assertEqual(clean_spoken_name("Soumajit279"), "Soumajit")
         self.assertEqual(clean_spoken_name("", "soumajit279@gmail.com"), "Soumajit")
         mem = AIBrainMemory(user_name="Soumajit279", language="bn", total_freed_lifetime=2048)
@@ -84,7 +84,7 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertIn("শুভ রাত্রি", time_of_day_greeting(mem, hour=22))
         self.assertIn("ডুপ্লিকেট", analyze_in_app_screen(2, None, mem) + "ডুপ্লিকেট")
         from core.voice_assistant import SUPPORTED_LANGUAGES, _pronounce_for_tts, build_vip_voice_reply
-        self.assertGreaterEqual(len(SUPPORTED_LANGUAGES), 10)
+        self.assertGreaterEqual(len(SUPPORTED_LANGUAGES), 18)
         self.assertIn("এসডি ফোন ক্লিনার", _pronounce_for_tts("আমি S.D. PHONE CLEANER বলছি", "bn"))
         self.assertNotIn("PHONE CLEANER", _pronounce_for_tts("Welcome to S.D.PHONE CLEANER", "en"))
         r_ram = build_vip_voice_reply("জয় শ্রীরাম", language="bn")
@@ -291,6 +291,70 @@ class TestSDPhoneCleaner(unittest.TestCase):
         cough_pcm = array.array("h", (int(rng.uniform(-7500, 7500)) for _ in range(n))).tobytes()
         _, is_voiced_c, _ = _analyze_pcm16_speech(cough_pcm, sample_rate=sr, min_rms=500.0)
         self.assertFalse(is_voiced_c)
+
+    def test_persistent_chat_history_recall_and_parallel_range_download(self) -> None:
+        import http.server
+        import threading
+        from core.updater import _http_download_to_file
+        from core.voice_assistant import build_vip_voice_reply
+
+        mem_path = Path(self.tmp.name) / "ai_mem_hist.json"
+        mem = AIBrainMemory(user_name="Soumajit", language="bn")
+        r_empty = build_vip_voice_reply("আগে কী বলছিলাম?", language="bn", memory=mem)
+        self.assertIn("এখনো কোনো আগের কথোপকথন", r_empty[0])
+
+        mem.record_turn("আমার ফোনে কী বেশি জায়গা খাচ্ছে?", "সবচেয়ে বেশি জায়গা নিয়েছে ভিডিও।", path=mem_path)
+        reloaded = AIBrainMemory.load(path=mem_path)
+        self.assertEqual(len(reloaded.chat_history), 1)
+        r_recall = build_vip_voice_reply("বলো কী বলছিলে?", language="bn", memory=reloaded)
+        self.assertIn("জায়গা খাচ্ছে", r_recall[0])
+        self.assertIn("ভিডিও", r_recall[0])
+        self.assertIn("আমরা এই নিয়ে কথা বলছিলাম", r_recall[0])
+
+        # Verify 4-worker parallel HTTP Range assembly (>2 MB threshold)
+        payload = b"MZ" + (b"PARALLEL_SPEED_" * 160000)
+
+        class RangeHandler(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+
+            def do_GET(self) -> None:
+                rng_hdr = self.headers.get("Range")
+                if rng_hdr and rng_hdr.startswith("bytes="):
+                    start_s, end_s = rng_hdr.replace("bytes=", "").split("-", 1)
+                    s_idx = int(start_s)
+                    e_idx = int(end_s)
+                    chunk = payload[s_idx : e_idx + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {s_idx}-{e_idx}/{len(payload)}")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self.end_headers()
+                    self.wfile.write(chunk)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/fast.exe"
+            dest = Path(self.tmp.name) / "fast_parallel.exe"
+            ok, nbytes, err = _http_download_to_file(url, dest, timeout=15)
+            self.assertTrue(ok, err)
+            self.assertEqual(nbytes, len(payload))
+            self.assertEqual(dest.read_bytes(), payload)
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

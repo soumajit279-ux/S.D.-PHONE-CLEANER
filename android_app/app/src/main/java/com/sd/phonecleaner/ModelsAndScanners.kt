@@ -177,6 +177,59 @@ private const val KEY_AI_VOICE = "ai_voice"
 private const val KEY_AI_ENABLED = "ai_enabled"
 private const val KEY_AI_LIFETIME_FREED = "ai_lifetime_freed"
 private const val KEY_AI_SESSIONS = "ai_sessions"
+private const val KEY_CHAT_HISTORY_JSON = "ai_chat_history_json"
+
+data class ChatTurn(
+    val user: String,
+    val assistant: String
+)
+
+fun isHistoryRecallQuery(text: String): Boolean {
+    val q = text.lowercase().trim()
+    val keys = listOf(
+        "আগে কী বল", "আগে কি বল", "আগে কী কথা", "আগে কি কথা", "আগের কথা", "আগের কনভার",
+        "আগের প্রশ্ন", "কী বলছিলাম", "কি বলছিলাম", "কী বলেছিলে", "কি বলেছিলে", "কী বলছিলে", "কি বলছিলে",
+        "বলো কী বল", "বলো কি বল", "বলতো আগে", "আবার বলো",
+        "মনে আছে", "রিপিট", "কথা হচ্ছিল", "earlier", "previous", "before", "conversation",
+        "what did i", "what did you", "repeat", "history", "last message", "earlier talk",
+        "पहले क्या", "पिछली बात", "क्या बोला", "याद है"
+    )
+    return keys.any { it in q }
+}
+
+fun loadChatHistory(context: Context): List<ChatTurn> {
+    return try {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_CHAT_HISTORY_JSON, "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val u = obj.optString("user", "").trim()
+                val a = obj.optString("assistant", "").trim()
+                if (u.isNotEmpty() && a.isNotEmpty()) add(ChatTurn(u, a))
+            }
+        }.takeLast(12)
+    } catch (_: Throwable) {
+        emptyList()
+    }
+}
+
+fun saveChatHistory(context: Context, history: List<ChatTurn>) {
+    try {
+        val arr = JSONArray()
+        for (turn in history.takeLast(12)) {
+            arr.put(JSONObject().apply {
+                put("user", turn.user.take(280))
+                put("assistant", turn.assistant.take(360))
+            })
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_CHAT_HISTORY_JSON, arr.toString())
+            .apply()
+    } catch (_: Throwable) {
+    }
+}
 
 data class AiBrainState(
     val signedIn: Boolean = false,
@@ -273,7 +326,15 @@ val AI_LANGUAGES = listOf(
     "es" to "Español (Spanish)",
     "ar" to "العربية (Arabic)",
     "fr" to "Français (French)",
-    "de" to "Deutsch (German)"
+    "de" to "Deutsch (German)",
+    "pt" to "Português (Portuguese)",
+    "ru" to "Русский (Russian)",
+    "ja" to "日本語 (Japanese)",
+    "ko" to "한국어 (Korean)",
+    "zh" to "中文 (Chinese)",
+    "it" to "Italiano (Italian)",
+    "tr" to "Türkçe (Turkish)",
+    "id" to "Bahasa Indonesia"
 )
 
 private const val VERSION_JSON_RAW_URL =

@@ -742,6 +742,14 @@ fun SDPhoneCleanerApp() {
                 "ar" -> Locale("ar", "SA")
                 "fr" -> Locale("fr", "FR")
                 "de" -> Locale("de", "DE")
+                "pt" -> Locale("pt", "BR")
+                "ru" -> Locale("ru", "RU")
+                "ja" -> Locale.JAPAN
+                "ko" -> Locale.KOREA
+                "zh" -> Locale.SIMPLIFIED_CHINESE
+                "it" -> Locale.ITALY
+                "tr" -> Locale("tr", "TR")
+                "id" -> Locale("id", "ID")
                 else -> Locale("en", "IN")
             }
             tts.language = loc
@@ -801,6 +809,14 @@ fun SDPhoneCleanerApp() {
             "ar" -> "مرحباً$who! مساعد S.D. Phone Cleaner جاهز."
             "fr" -> "Bonjour$who! S.D. Phone Cleaner est prêt."
             "de" -> "Hallo$who! S.D. Phone Cleaner ist bereit."
+            "pt" -> "Olá$who! S.D. Phone Cleaner está pronto."
+            "ru" -> "Привет$who! S.D. Phone Cleaner готов."
+            "ja" -> "こんにちは${who}さん！S.D. Phone Cleanerの準備ができました。"
+            "ko" -> "안녕하세요${who}님! S.D. Phone Cleaner 준비 완료."
+            "zh" -> "你好${who}！S.D. Phone Cleaner已就绪。"
+            "it" -> "Ciao$who! S.D. Phone Cleaner è pronto."
+            "tr" -> "Merhaba$who! S.D. Phone Cleaner hazır."
+            "id" -> "Halo$who! S.D. Phone Cleaner siap."
             else -> {
                 val g = mapOf("morning" to "Good morning", "afternoon" to "Good afternoon", "evening" to "Good evening", "night" to "Good night")[slot]!!
                 "$g$who! How can I help you today?"
@@ -818,11 +834,20 @@ fun SDPhoneCleanerApp() {
         "ar" -> "ar-SA"
         "fr" -> "fr-FR"
         "de" -> "de-DE"
+        "pt" -> "pt-BR"
+        "ru" -> "ru-RU"
+        "ja" -> "ja-JP"
+        "ko" -> "ko-KR"
+        "zh" -> "zh-CN"
+        "it" -> "it-IT"
+        "tr" -> "tr-TR"
+        "id" -> "id-ID"
         else -> "en-IN"
     }
 
     var lastHeardText by remember { mutableStateOf<String?>(null) }
     var lastAiReply by remember { mutableStateOf<String?>(null) }
+    var chatHistory by remember { mutableStateOf(loadChatHistory(context)) }
     var launchGreetingSpoken by remember { mutableStateOf(false) }
     var requestSmartScanTick by remember { mutableStateOf(0) }
     var requestOptimiseTick by remember { mutableStateOf(0) }
@@ -899,6 +924,38 @@ fun SDPhoneCleanerApp() {
                 val upd = aiState.copy(languageCode = "ar"); aiState = upd; saveAiBrainState(context, upd)
                 "حسناً، سأتحدث بالعربية الآن. ماذا تريد أن أفحص؟"
             }
+            "portuguese" in spoken || "português" in spoken || "পর্তুগিজ" in spoken -> {
+                val upd = aiState.copy(languageCode = "pt"); aiState = upd; saveAiBrainState(context, upd)
+                "Tudo bem, agora falo português."
+            }
+            "russian" in spoken || "русский" in spoken || "রুশ" in spoken -> {
+                val upd = aiState.copy(languageCode = "ru"); aiState = upd; saveAiBrainState(context, upd)
+                "Хорошо, теперь я говорю по-русски."
+            }
+            "japanese" in spoken || "日本語" in spoken || "জাপানি" in spoken -> {
+                val upd = aiState.copy(languageCode = "ja"); aiState = upd; saveAiBrainState(context, upd)
+                "はい、これからは日本語でお話しします。"
+            }
+            "korean" in spoken || "한국어" in spoken || "কোরিয়ান" in spoken -> {
+                val upd = aiState.copy(languageCode = "ko"); aiState = upd; saveAiBrainState(context, upd)
+                "네, 이제 한국어로 말씀드리겠습니다."
+            }
+            "chinese" in spoken || "mandarin" in spoken || "中文" in spoken || "চাইনিজ" in spoken -> {
+                val upd = aiState.copy(languageCode = "zh"); aiState = upd; saveAiBrainState(context, upd)
+                "好的，现在开始我用中文交流。"
+            }
+            "italian" in spoken || "italiano" in spoken || "ইতালিয়ান" in spoken -> {
+                val upd = aiState.copy(languageCode = "it"); aiState = upd; saveAiBrainState(context, upd)
+                "Perfetto, ora parlo italiano."
+            }
+            "turkish" in spoken || "türkçe" in spoken || "তুর্কি" in spoken -> {
+                val upd = aiState.copy(languageCode = "tr"); aiState = upd; saveAiBrainState(context, upd)
+                "Tamam, artık Türkçe konuşuyorum."
+            }
+            "indonesian" in spoken || "bahasa" in spoken || "ইন্দোনেশিয়ান" in spoken -> {
+                val upd = aiState.copy(languageCode = "id"); aiState = upd; saveAiBrainState(context, upd)
+                "Baik, sekarang saya berbicara Bahasa Indonesia."
+            }
             "what can you do" in spoken || "who are you" in spoken || "capabilities" in spoken || "help" in spoken || "feature" in spoken ||
                 "কী করতে পারো" in spoken || "কি করতে পারো" in spoken || "কী পারো" in spoken || "কি পারো" in spoken || "কি কি কাজ" in spoken || "কী কী কাজ" in spoken || "কি কি পারো" in spoken || "কী কী পারো" in spoken || "তুমি কে" in spoken || "তোমার নাম" in spoken || "সাহায্য" in spoken ||
                 "ki korte paro" in spoken || "ki paro" in spoken -> {
@@ -906,6 +963,24 @@ fun SDPhoneCleanerApp() {
                     "bn" -> "আমি আপনার ফোনের অ্যাসিস্ট্যান্ট, এসডি ফোন ক্লিনার। ফোনে কী বেশি জায়গা খাচ্ছে তা দেখা, স্মার্ট স্ক্যান, হ্যাক চেক, ডুপ্লিকেট ফটো, ব্যাটারি আর অপ্টিমাইজেশন সবই এখনি করে দিতে পারি।"
                     "hi" -> "मैं आपका असिस्टेंट एसडी फ़ोन क्लीनर हूँ। स्मार्ट स्कैन, फ़ोन हैक चेक, डुप्लीकेट फ़ोटो, बैटरी और स्टोरेज में तुरंत मदद कर सकता हूँ।"
                     else -> "I'm SD Phone Cleaner, your assistant. Ask me what's taking up space, run a Smart Scan, check duplicates, check battery, or run a hack scan."
+                }
+            }
+            isHistoryRecallQuery(spoken) -> {
+                val hist = chatHistory
+                if (hist.isNotEmpty()) {
+                    val last = hist.last()
+                    val earlier = if (hist.size > 1) " এর আগেও আমরা '${hist[hist.size - 2].user}' নিয়ে কথা বলছিলাম।" else ""
+                    when (lang) {
+                        "bn" -> "আমরা এই নিয়ে কথা বলছিলাম—এর আগে আপনি জিজ্ঞাসা করেছিলেন: '${last.user}', আর আমি বলেছিলাম: '${last.assistant}'।$earlier"
+                        "hi" -> "हम इस बारे में बात कर रहे थे—इससे पहले आपने पूछा था: '${last.user}', और मैंने कहा था: '${last.assistant}'।"
+                        else -> "We were talking about this—earlier you asked '${last.user}', and I replied: '${last.assistant}'."
+                    }
+                } else {
+                    when (lang) {
+                        "bn" -> "এখনো কোনো আগের কথোপকথন জমা নেই—এখন থেকে আপনার প্রতিটি কথা আমি মনে রাখব।"
+                        "hi" -> "अभी तक पिछली बातचीत सहेजी नहीं गई है—अब से मैं हमारी बातचीत याद रखूँगा।"
+                        else -> "We don't have an earlier exchange saved yet, but I will remember our conversation from now on."
+                    }
                 }
             }
             "জয় শ্রীরাম" in spoken || "জয় শ্রীরাম" in spoken || "জয় শ্রী রাম" in spoken || "জয় শ্রী রাম" in spoken || "শ্রীরাম" in spoken ||
@@ -1180,12 +1255,24 @@ fun SDPhoneCleanerApp() {
 
     fun dispatchVoiceCommand(spokenText: String) {
         val raw = handleVoiceInput(spokenText)
+        val recallOnly = isHistoryRecallQuery(spokenText)
         if (raw.startsWith("__DEFER_SPEAK__|")) {
+            val cleanMsg = raw.substringAfter("__DEFER_SPEAK__|")
             lastHeardText = spokenText
-            lastAiReply = raw.substringAfter("__DEFER_SPEAK__|")
+            lastAiReply = cleanMsg
+            if (!recallOnly && cleanMsg.isNotBlank()) {
+                val nextHist = (chatHistory + ChatTurn(spokenText, cleanMsg)).takeLast(12)
+                chatHistory = nextHist
+                saveChatHistory(context, nextHist)
+            }
         } else if (raw.isNotBlank()) {
             lastHeardText = spokenText
             lastAiReply = raw
+            if (!recallOnly) {
+                val nextHist = (chatHistory + ChatTurn(spokenText, raw)).takeLast(12)
+                chatHistory = nextHist
+                saveChatHistory(context, nextHist)
+            }
             speakAi(raw)
         } else if (liveMicOn) {
             scheduleAutoRelisten(320L)

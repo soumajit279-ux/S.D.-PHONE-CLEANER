@@ -12,8 +12,10 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+import threading
 from typing import Callable
 
 try:
@@ -21,7 +23,7 @@ try:
 except ImportError:
     _requests = None
 
-APP_VERSION = "4.3.18"
+APP_VERSION = "4.3.19"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
 WIN_EXE_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/S.D.PHONE_CLEANER_Windows11_App.exe"
@@ -146,11 +148,18 @@ def _http_download_to_file(
     progress_cb: Callable[[int, int, int], None] | None = None,
     attempts: int = 2,
 ) -> tuple[bool, int, str]:
-    """Stream a large asset to disk in 64 KB chunks with retry and progress callbacks (no giant RAM spike)."""
-    headers = {"User-Agent": "SD-PHONE-CLEANER", "Cache-Control": "no-cache, no-store", "Pragma": "no-cache"}
+    """Stream a large asset to disk using 4x parallel HTTP Range workers (when supported) with 512 KB chunk fallback."""
+    headers = {
+        "User-Agent": "SD-PHONE-CLEANER",
+        "Accept-Encoding": "identity",
+        "Cache-Control": "no-cache, no-store",
+        "Pragma": "no-cache",
+    }
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     part_path = dest_path.with_name(dest_path.name + ".part")
     last_err = "Download failed"
+    chunk_bytes = 524288  # 512 KB buffers for high-throughput disk writes
+
     for attempt in range(max(1, attempts)):
         downloaded = 0
         total = 0
@@ -159,27 +168,109 @@ def _http_download_to_file(
         try:
             if part_path.exists():
                 part_path.unlink()
+
             if _requests is not None:
-                with _requests.get(url, timeout=(15, timeout), headers=headers, stream=True) as resp:
-                    if resp.status_code != 200:
-                        last_err = f"HTTP {resp.status_code}"
-                        continue
+                sess = _requests.Session()
+                sess.headers.update(headers)
+                try:
+                    # Probe final URL, total bytes, and HTTP Range support for multi-connection speedup
+                    head_total = 0
+                    accept_ranges = ""
+                    final_url = url
                     try:
-                        total = int(resp.headers.get("Content-Length") or 0)
-                    except (TypeError, ValueError):
-                        total = 0
-                    with open(part_path, "wb") as fh:
-                        for chunk in resp.iter_content(chunk_size=65536):
-                            if not chunk:
-                                continue
-                            fh.write(chunk)
-                            downloaded += len(chunk)
-                            if progress_cb is not None:
-                                pct = min(100, int((downloaded * 100) / total)) if total > 0 else 0
-                                if (total > 0 and pct != last_pct) or (downloaded - last_emit_bytes >= 262144):
-                                    last_pct = pct
-                                    last_emit_bytes = downloaded
-                                    progress_cb(pct, downloaded, total)
+                        hr = sess.head(url, timeout=12, allow_redirects=True)
+                        final_url = hr.url or url
+                        if hr.status_code < 400:
+                            accept_ranges = str(hr.headers.get("Accept-Ranges", "")).lower()
+                            try:
+                                head_total = int(hr.headers.get("Content-Length") or 0)
+                            except (TypeError, ValueError):
+                                head_total = 0
+                    except Exception:
+                        pass
+
+                    if "bytes" in accept_ranges and head_total >= 2_000_000:
+                        total = head_total
+                        with open(part_path, "wb") as pre_f:
+                            pre_f.truncate(total)
+                        prog_lock = threading.Lock()
+                        workers = 4
+                        part_sz = (total + workers - 1) // workers
+                        ranges = [
+                            (i * part_sz, min(total - 1, (i + 1) * part_sz - 1))
+                            for i in range(workers)
+                            if i * part_sz <= total - 1
+                        ]
+
+                        def _fetch_range(r_start: int, r_end: int) -> None:
+                            nonlocal downloaded, last_pct, last_emit_bytes
+                            r_hdrs = {**headers, "Range": f"bytes={r_start}-{r_end}"}
+                            local_s = _requests.Session()
+                            local_s.headers.update(r_hdrs)
+                            try:
+                                with local_s.get(final_url, timeout=(15, timeout), stream=True) as resp:
+                                    if resp.status_code not in (200, 206):
+                                        raise RuntimeError(f"Range HTTP {resp.status_code}")
+                                    pos = r_start
+                                    with open(part_path, "r+b") as wf:
+                                        wf.seek(pos)
+                                        for chunk in resp.iter_content(chunk_size=chunk_bytes):
+                                            if not chunk:
+                                                continue
+                                            wf.write(chunk)
+                                            clen = len(chunk)
+                                            pos += clen
+                                            with prog_lock:
+                                                downloaded += clen
+                                                if progress_cb is not None:
+                                                    pct = min(100, int((downloaded * 100) / total))
+                                                    if pct != last_pct or (downloaded - last_emit_bytes >= 524288):
+                                                        last_pct = pct
+                                                        last_emit_bytes = downloaded
+                                                        progress_cb(pct, downloaded, total)
+                            finally:
+                                local_s.close()
+
+                        try:
+                            with ThreadPoolExecutor(max_workers=len(ranges)) as pool:
+                                futs = [pool.submit(_fetch_range, rs, re_) for rs, re_ in ranges]
+                                for f in futs:
+                                    f.result()
+                            if downloaded >= total and part_path.stat().st_size == total:
+                                if progress_cb is not None:
+                                    progress_cb(100, total, total)
+                                os.replace(part_path, dest_path)
+                                return True, total, ""
+                        except Exception:
+                            # Reset & fall back seamlessly to single-stream download below
+                            downloaded = 0
+                            last_pct = -1
+                            last_emit_bytes = 0
+                            if part_path.exists():
+                                part_path.unlink()
+
+                    with sess.get(url, timeout=(15, timeout), stream=True) as resp:
+                        if resp.status_code != 200:
+                            last_err = f"HTTP {resp.status_code}"
+                            continue
+                        try:
+                            total = int(resp.headers.get("Content-Length") or 0)
+                        except (TypeError, ValueError):
+                            total = 0
+                        with open(part_path, "wb") as fh:
+                            for chunk in resp.iter_content(chunk_size=chunk_bytes):
+                                if not chunk:
+                                    continue
+                                fh.write(chunk)
+                                downloaded += len(chunk)
+                                if progress_cb is not None:
+                                    pct = min(100, int((downloaded * 100) / total)) if total > 0 else 0
+                                    if (total > 0 and pct != last_pct) or (downloaded - last_emit_bytes >= 262144):
+                                        last_pct = pct
+                                        last_emit_bytes = downloaded
+                                        progress_cb(pct, downloaded, total)
+                finally:
+                    sess.close()
             else:
                 req = urllib.request.Request(url, headers=headers)
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -193,7 +284,7 @@ def _http_download_to_file(
                         total = 0
                     with open(part_path, "wb") as fh:
                         while True:
-                            chunk = resp.read(65536)
+                            chunk = resp.read(chunk_bytes)
                             if not chunk:
                                 break
                             fh.write(chunk)

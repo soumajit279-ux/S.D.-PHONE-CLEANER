@@ -36,6 +36,14 @@ SUPPORTED_LANGUAGES = [
     ("ar", "العربية (Arabic)"),
     ("fr", "Français (French)"),
     ("de", "Deutsch (German)"),
+    ("pt", "Português (Portuguese)"),
+    ("ru", "Русский (Russian)"),
+    ("ja", "日本語 (Japanese)"),
+    ("ko", "한국어 (Korean)"),
+    ("zh", "中文 (Chinese)"),
+    ("it", "Italiano (Italian)"),
+    ("tr", "Türkçe (Turkish)"),
+    ("id", "Bahasa Indonesia"),
 ]
 
 BCP47_LOCALE = {
@@ -49,6 +57,14 @@ BCP47_LOCALE = {
     "ar": "ar-SA",
     "fr": "fr-FR",
     "de": "de-DE",
+    "pt": "pt-BR",
+    "ru": "ru-RU",
+    "ja": "ja-JP",
+    "ko": "ko-KR",
+    "zh": "zh-CN",
+    "it": "it-IT",
+    "tr": "tr-TR",
+    "id": "id-ID",
 }
 
 EDGE_VOICES = {
@@ -62,6 +78,14 @@ EDGE_VOICES = {
     "ar": ("ar-SA-ZariyahNeural", "ar-SA-HamedNeural"),
     "fr": ("fr-FR-DeniseNeural", "fr-FR-HenriNeural"),
     "de": ("de-DE-KatjaNeural", "de-DE-ConradNeural"),
+    "pt": ("pt-BR-FranciscaNeural", "pt-BR-AntonioNeural"),
+    "ru": ("ru-RU-SvetlanaNeural", "ru-RU-DmitryNeural"),
+    "ja": ("ja-JP-NanamiNeural", "ja-JP-KeitaNeural"),
+    "ko": ("ko-KR-SunHiNeural", "ko-KR-InJoonNeural"),
+    "zh": ("zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"),
+    "it": ("it-IT-ElsaNeural", "it-IT-DiegoNeural"),
+    "tr": ("tr-TR-EmelNeural", "tr-TR-AhmetNeural"),
+    "id": ("id-ID-GadisNeural", "id-ID-ArdiNeural"),
 }
 
 
@@ -148,12 +172,19 @@ class AIBrainMemory:
     cleanup_sessions: int = 0
     last_device_scanned: str = ""
     notes: list[str] = field(default_factory=list)
+    chat_history: list[dict[str, str]] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path = MEMORY_FILE) -> "AIBrainMemory":
         try:
             if path.exists():
                 data = json.loads(path.read_text(encoding="utf-8"))
+                raw_hist = data.get("chat_history") or []
+                clean_hist = [
+                    {"user": str(item.get("user", "")), "assistant": str(item.get("assistant", ""))}
+                    for item in raw_hist
+                    if isinstance(item, dict) and item.get("user") and item.get("assistant")
+                ][-12:]
                 return cls(
                     signed_in=bool(data.get("signed_in", False)),
                     user_name=str(data.get("user_name", "")),
@@ -165,6 +196,7 @@ class AIBrainMemory:
                     cleanup_sessions=int(data.get("cleanup_sessions", 0)),
                     last_device_scanned=str(data.get("last_device_scanned", "")),
                     notes=list(data.get("notes", []))[-10:],
+                    chat_history=clean_hist,
                 )
         except Exception:
             pass
@@ -183,10 +215,19 @@ class AIBrainMemory:
                 "cleanup_sessions": self.cleanup_sessions,
                 "last_device_scanned": self.last_device_scanned,
                 "notes": self.notes[-10:],
+                "chat_history": self.chat_history[-12:],
             }
             path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         except Exception:
             pass
+
+    def record_turn(self, user_text: str, assistant_text: str, path: Path = MEMORY_FILE) -> None:
+        u = " ".join(user_text.split()).strip()
+        a = " ".join(assistant_text.split()).strip()
+        if not u or not a:
+            return
+        self.chat_history = [*self.chat_history, {"user": u[:280], "assistant": a[:360]}][-12:]
+        self.save(path=path)
 
 
 class WindowsVoiceGuide:
@@ -975,6 +1016,22 @@ def time_of_day_greeting_pair(memory: AIBrainMemory, hour: int | None = None) ->
         return (f"Bonjour{name}! S.D. Phone Cleaner est prêt.", en_msg)
     if lang == "de":
         return (f"Hallo{name}! S.D. Phone Cleaner ist bereit.", en_msg)
+    if lang == "pt":
+        return (f"Olá{name}! O S.D. Phone Cleaner está pronto para ajudar.", en_msg)
+    if lang == "ru":
+        return (f"Привет{name}! S.D. Phone Cleaner готов помочь.", en_msg)
+    if lang == "ja":
+        return (f"こんにちは{name}さん！S.D. Phone Cleanerの準備ができました。", en_msg)
+    if lang == "ko":
+        return (f"안녕하세요{name}님! S.D. Phone Cleaner가 준비되었습니다.", en_msg)
+    if lang == "zh":
+        return (f"你好{name}！S.D. Phone Cleaner已准备就绪。", en_msg)
+    if lang == "it":
+        return (f"Ciao{name}! S.D. Phone Cleaner è pronto.", en_msg)
+    if lang == "tr":
+        return (f"Merhaba{name}! S.D. Phone Cleaner yardıma hazır.", en_msg)
+    if lang == "id":
+        return (f"Halo{name}! S.D. Phone Cleaner siap membantu.", en_msg)
     return (en_msg, en_msg)
 
 
@@ -1075,6 +1132,22 @@ def _describe_file_context(item: object, lang: str) -> str:
     return "স্টোরেজ ফোল্ডার" if lang == "bn" else "storage folder"
 
 
+def is_history_recall_query(query: str) -> bool:
+    """Return True if the user is asking what was discussed earlier in conversation."""
+    q = query.lower().strip()
+    return any(
+        k in q
+        for k in (
+            "আগে কী বল", "আগে কি বল", "আগে কী কথা", "আগে কি কথা", "আগের কথা", "আগের কনভার",
+            "আগের প্রশ্ন", "কী বলছিলাম", "কি বলছিলাম", "কী বলেছিলে", "কি বলেছিলে", "কী বলছিলে", "কি বলছিলে",
+            "বলো কী বল", "বলো কি বল", "বলতো আগে", "আবার বলো",
+            "মনে আছে", "রিপিট", "কথা হচ্ছিল", "earlier", "previous", "before", "conversation",
+            "what did i", "what did you", "repeat", "history", "last message", "earlier talk",
+            "पहले क्या", "पिछली बात", "क्या बोला", "याद है",
+        )
+    )
+
+
 def build_vip_voice_reply(
     query: str,
     language: str = "en",
@@ -1108,6 +1181,22 @@ def build_vip_voice_reply(
         return ("D'accord, je parle français maintenant.", "Switching to French.", None, "fr")
     if any(k in q for k in ("german", "deutsch", "জার্মান")):
         return ("Verstanden, ich spreche jetzt Deutsch.", "Switching to German.", None, "de")
+    if any(k in q for k in ("portuguese", "português", "পর্তুগিজ")):
+        return ("Tudo bem, agora falo português.", "Switching to Portuguese.", None, "pt")
+    if any(k in q for k in ("russian", "русский", "রুশ", "রাশিয়ান")):
+        return ("Хорошо, теперь я говорю по-русски.", "Switching to Russian.", None, "ru")
+    if any(k in q for k in ("japanese", "日本語", "জাপানি")):
+        return ("はい、これからは日本語でお話しします。", "Switching to Japanese.", None, "ja")
+    if any(k in q for k in ("korean", "한국어", "কোরিয়ান")):
+        return ("네, 이제 한국어로 말씀드리겠습니다.", "Switching to Korean.", None, "ko")
+    if any(k in q for k in ("chinese", "mandarin", "中文", "চাইনিজ", "চীনা")):
+        return ("好的，现在开始我用中文交流。", "Switching to Chinese.", None, "zh")
+    if any(k in q for k in ("italian", "italiano", "ইতালিয়ান")):
+        return ("Perfetto, ora parlo italiano.", "Switching to Italian.", None, "it")
+    if any(k in q for k in ("turkish", "türkçe", "তুর্কি")):
+        return ("Tamam, artık Türkçe konuşuyorum.", "Switching to Turkish.", None, "tr")
+    if any(k in q for k in ("indonesian", "bahasa", "ইন্দোনেশিয়ান")):
+        return ("Baik, sekarang saya berbicara Bahasa Indonesia.", "Switching to Indonesian.", None, "id")
 
     # 1b. Capabilities / What can you do
     if any(k in q for k in (
@@ -1122,6 +1211,23 @@ def build_vip_voice_reply(
         bn_cap = f"{who}{hear_ack}আমি এই অ্যাপের ভেতরের সব কাজ করতে পারি—স্মার্ট স্ক্যান, ডিভাইস হ্যাক বা ভাইরাস চেক, ডুপ্লিকেট ফটো ও ফাইল খোঁজা, ব্যাটারি ও ডেটা ইউজেস দেখা, এবং UPI প্রোটেক্টর ও ব্যাকআপ ভল্ট খোলা। তবে অ্যাপের বাইরের কাজের পারমিশন আমার নেই।"
         hi_cap = f"{who}मैं इस ऐप के अंदर स्मार्ट स्कैन, डिवाइस हैक चेक, डुप्लीकेट फ़ोटो/फ़ाइलें, बैटरी, डेटा यूज़ेज, UPI प्रोटेक्टर और बैकअप वॉल्ट में मदद कर सकता हूँ—ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है।"
         return (bn_cap if lang == "bn" else hi_cap if lang == "hi" else en_cap, en_cap, None, None)
+
+    # 1d. Conversation History / Recall / Repeat previous discussion
+    if is_history_recall_query(q):
+        hist = list(getattr(memory, "chat_history", []) or []) if memory else []
+        if hist:
+            last_t = hist[-1]
+            lu = last_t.get("user", "")
+            la = last_t.get("assistant", "")
+            earlier = f" এর আগেও আমরা '{hist[-2].get('user', '')}' নিয়ে কথা বলছিলাম।" if len(hist) > 1 and hist[-2].get("user") else ""
+            bn_rec = f"আমরা এই নিয়ে কথা বলছিলাম—এর আগে আপনি জিজ্ঞাসা করেছিলেন: '{lu}', আর আমি বলেছিলাম: '{la}'।{earlier}"
+            hi_rec = f"हम इस बारे में बात कर रहे थे—इससे पहले आपने पूछा था: '{lu}', और मैंने कहा था: '{la}'।"
+            en_rec = f"We were talking about this—earlier you asked '{lu}', and I replied: '{la}'."
+            return (bn_rec if lang == "bn" else hi_rec if lang == "hi" else en_rec, en_rec, None, None)
+        bn_empty = "এখনো কোনো আগের কথোপকথন জমা নেই—এখন থেকে আপনার প্রতিটি কথা আমি মনে রাখব।"
+        hi_empty = "अभी तक पिछली बातचीत सहेजी नहीं गई है—अब से मैं हमारी बातचीत याद रखूँगा।"
+        en_empty = "We haven't had an earlier exchange saved yet, but I'll remember our conversation from now on."
+        return (bn_empty if lang == "bn" else hi_empty if lang == "hi" else en_empty, en_empty, None, None)
 
     # 1c. Cultural, religious & polite conversational greetings
     if any(k in q for k in ("জয় শ্রীরাম", "জয় শ্রীরাম", "জয় শ্রী রাম", "জয় শ্রী রাম", "শ্রীরাম", "jai shri ram", "jai shree ram", "jay shri ram", "jay shree ram", "जय श्री राम")):

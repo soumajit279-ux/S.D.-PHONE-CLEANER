@@ -62,6 +62,7 @@ from core.voice_assistant import (
     analyze_in_app_screen_pair,
     build_vip_voice_reply,
     build_voice_guidance_reply,
+    is_history_recall_query,
     listen_windows_voice_command,
     time_of_day_greeting_pair,
 )
@@ -1427,36 +1428,40 @@ class MainWindow(QMainWindow):
             self.ai_memory.language = new_lang
             self.ai_memory.save()
         q = txt.lower()
-        if any(k in q for k in ("upi", "pay", "gpay", "phonepe", "পেমেন্ট", "ইউপিআই")):
-            self.open_upi_protector_dialog()
-        elif any(k in q for k in ("backup", "restore", "recent", "ব্যাকআপ", "রিসেন্ট", "রিস্টোর")):
-            self.open_backup_vault_dialog()
-        elif any(k in q for k in ("battery", "mah", "ব্যাটারি")):
-            self.open_battery_mah_dialog()
-        elif any(k in q for k in ("data usage", "network", "ডেটা")):
-            self.open_data_usage_dialog()
-        elif any(k in q for k in ("theft", "alarm", "থেফট", "অ্যালার্ম")):
-            self.open_theft_alarm_dialog()
-        elif any(k in q for k in ("hack", "spy", "virus", "risk", "হ্যাক", "হেক", "ভাইরাস", "রিস্ক")):
-            self.switch_page(4)
-            if self.current_scan:
-                self.run_risk_file_scan()
-            else:
+        is_recall = is_history_recall_query(txt)
+        if not is_recall:
+            if any(k in q for k in ("upi", "pay", "gpay", "phonepe", "পেমেন্ট", "ইউপিআই")):
+                self.open_upi_protector_dialog()
+            elif any(k in q for k in ("backup", "restore", "recent", "ব্যাকআপ", "রিসেন্ট", "রিস্টোর")):
+                self.open_backup_vault_dialog()
+            elif any(k in q for k in ("battery", "mah", "ব্যাটারি")):
+                self.open_battery_mah_dialog()
+            elif any(k in q for k in ("data usage", "network", "ডেটা")):
+                self.open_data_usage_dialog()
+            elif any(k in q for k in ("theft", "alarm", "থেফট", "অ্যালার্ম")):
+                self.open_theft_alarm_dialog()
+            elif any(k in q for k in ("hack", "spy", "virus", "risk", "হ্যাক", "হেক", "ভাইরাস", "রিস্ক")):
+                self.switch_page(4)
+                if self.current_scan:
+                    self.run_risk_file_scan()
+                else:
+                    self.start_scan()
+            elif any(k in q for k in ("boost", "ram", "speed", "বুস্ট", "র‍্যাম", "বুট", "স্পিড")):
+                self.switch_page(4)
+                self._refresh_pc_metrics()
+            elif any(k in q for k in ("update", "আপডেট")):
+                self.check_for_updates(silent=False)
+            elif any(k in q for k in ("scan", "optimis", "optimiz", "smart", "smack", "স্ক্যান", "স্মার্ট", "সমার্ট", "স্মাট", "অপ্টিমাইজ", "অপটিমাইজ")) and "dup" not in q and "photo" not in q:
                 self.start_scan()
-        elif any(k in q for k in ("boost", "ram", "speed", "বুস্ট", "র‍্যাম", "বুট", "স্পিড")):
-            self.switch_page(4)
-            self._refresh_pc_metrics()
-        elif any(k in q for k in ("update", "আপডেট")):
-            self.check_for_updates(silent=False)
-        elif any(k in q for k in ("scan", "optimis", "optimiz", "smart", "smack", "স্ক্যান", "স্মার্ট", "সমার্ট", "স্মাট", "অপ্টিমাইজ", "অপটিমাইজ")) and "dup" not in q and "photo" not in q:
-            self.start_scan()
-        elif any(k in q for k in ("photo", "pic", "ফটো", "ছবি")) and "dup" not in q:
-            self.open_category_view(FileCategory.PHOTOS)
-        elif any(k in q for k in ("video", "ভিডিও")):
-            self.open_category_view(FileCategory.VIDEOS)
-        elif target_page is not None:
-            self.switch_page(target_page)
+            elif any(k in q for k in ("photo", "pic", "ফটো", "ছবি")) and "dup" not in q:
+                self.open_category_view(FileCategory.PHOTOS)
+            elif any(k in q for k in ("video", "ভিডিও")):
+                self.open_category_view(FileCategory.VIDEOS)
+            elif target_page is not None:
+                self.switch_page(target_page)
         if reply:
+            if not is_recall:
+                self.ai_memory.record_turn(txt, reply)
             self.lbl_ai_advice.setText(f"🤖 \"{txt}\" → {reply}")
             if self.voice_guide.enabled:
                 self.voice_guide.speak(reply, english_fallback=en_fallback)
