@@ -303,11 +303,11 @@ private fun buildCategoryDetailReply(cat: String, items: List<PhoneItem>, langCo
     val camCnt = filtered.count { "camera" in it.relPath.lowercase() || "dcim" in it.relPath.lowercase() }
     return if (langCode == "bn") {
         when (cat) {
-            "Audio" -> "মোট ${filtered.size}টি অডিও রয়েছে ($totalSz)। সবচেয়ে বেশি জায়গা নিয়েছে ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।$extraAudioBn অডিওগুলো: $topNames।"
-            "Videos" -> "মোট ${filtered.size}টি ভিডিও রয়েছে ($totalSz)। সবচেয়ে বেশি জায়গা খাচ্ছে ${top1.name} (${formatBytes(top1.sizeBytes)}), যেটি $src1।$extraVideoBn"
-            "Photos" -> "মোট ${filtered.size}টি ফটো রয়েছে ($totalSz), যার মধ্যে ক্যামেরা $camCntটি ও WhatsApp $waCntটি। সবচেয়ে বড় ছবি হলো ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।"
-            "APKs" -> "মোট ${filtered.size}টি APK ইনস্টলার ফাইল রয়েছে ($totalSz)—যেমন $topNames। প্রয়োজন না হলে পুরনো APK মুছে জায়গা খালি করতে পারেন।"
-            else -> "মোট ${filtered.size}টি $bnCat পাওয়া গেছে ($totalSz)। সবচেয়ে বড় ফাইল ${top1.name} (${formatBytes(top1.sizeBytes)}, $src1)।"
+            "Audio" -> "মোট ${filtered.size}টি অডিও রয়েছে ($totalSz)। সবচেয়ে বেশি জায়গা নিয়েছে ${top1.name} (${formatBytes(top1.sizeBytes)}, ${src1})।$extraAudioBn অডিওগুলো: ${topNames}।"
+            "Videos" -> "মোট ${filtered.size}টি ভিডিও রয়েছে ($totalSz)। সবচেয়ে বেশি জায়গা খাচ্ছে ${top1.name} (${formatBytes(top1.sizeBytes)}), যেটি ${src1}।$extraVideoBn"
+            "Photos" -> "মোট ${filtered.size}টি ফটো রয়েছে ($totalSz), যার মধ্যে ক্যামেরা ${camCnt}টি ও WhatsApp ${waCnt}টি। সবচেয়ে বড় ছবি হলো ${top1.name} (${formatBytes(top1.sizeBytes)}, ${src1})।"
+            "APKs" -> "মোট ${filtered.size}টি APK ইনস্টলার ফাইল রয়েছে ($totalSz)—যেমন ${topNames}। প্রয়োজন না হলে পুরনো APK মুছে জায়গা খালি করতে পারেন।"
+            else -> "মোট ${filtered.size}টি $bnCat পাওয়া গেছে ($totalSz)। সবচেয়ে বড় ফাইল ${top1.name} (${formatBytes(top1.sizeBytes)}, ${src1})।"
         }
     } else {
         when (cat) {
