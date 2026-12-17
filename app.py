@@ -14,8 +14,18 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor, QFont, QPalette
 from PyQt6.QtWidgets import QApplication
+
+# Ensure HTTPS works cleanly inside frozen PyInstaller .exe builds (for Edge TTS & auto-updates)
+try:
+    import certifi
+
+    os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+    os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
+except Exception:
+    pass
 
 from assets.generate_icon import generate_app_icons
 from core.cleaner_engine import CleanerEngine
@@ -46,8 +56,10 @@ def _build_light_palette() -> QPalette:
 
 def main() -> int:
     _set_windows_app_id()
+    QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
     app.setApplicationName("S.D.PHONE CLEANER")
+    app.setFont(QFont("Nirmala UI", 10))
     app.setStyle("Fusion")
     app.setPalette(_build_light_palette())
     app.setStyleSheet(BLUE_WHITE_QSS)

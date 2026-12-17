@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from pathlib import Path
 import pythoncom
@@ -19,8 +20,9 @@ from core.classifier import classify_extension, detect_social_source
 from core.models import BackendType, DeleteResult, DeviceTarget, FileItem
 
 DRIVE_LETTER_RE = re.compile(r"^[A-Za-z]:\\?$")
-# Shell CopyHere flags: 4 (no progress dialog) | 16 (yes to all) | 512 (no mkdir confirm) | 1024 (no error UI)
-SILENT_COPY_FLAGS = 4 | 16 | 512 | 1024
+# Shell CopyHere flags: 4 (no progress dialog) | 16 (yes to all) | 512 (no mkdir confirm) | 1024 (no error UI) | 2048 (no sec)
+SILENT_COPY_FLAGS = 4 | 16 | 512 | 1024 | 2048
+_MTP_TRANSFER_LOCK = threading.Lock()
 
 
 def _parse_size_string(raw: str) -> int:
@@ -148,6 +150,12 @@ class MTPStorageBackend(StorageBackend):
                             continue
                         virtual_path = f"{rel_dir}/{name}"
                         if bool(getattr(entry, "IsFolder", False)):
+                            low_dir = name.lower()
+                            rel_low = virtual_path.lower()
+                            if low_dir in {".thumbnails", ".cache", ".trash", ".trashed", "lost.dir", "cache", "code_cache", "gpucache"}:
+                                continue
+                            if "/android/data" in rel_low or "/android/obb" in rel_low:
+                                continue
                             sub = entry.GetFolder
                             if sub is not None:
                                 stack.append((sub, virtual_path))
@@ -226,51 +234,50 @@ class MTPStorageBackend(StorageBackend):
     def ensure_local_copy(self, item: FileItem, cache_dir: str) -> str | None:
         if item.preview_path and os.path.exists(item.preview_path):
             return item.preview_path
+        # Skip huge (>50 MB) or 0-byte MTP auto-copies to avoid Explorer USB transfer stalls/popups
+        if item.size_bytes <= 0 or item.size_bytes > 50 * 1024 * 1024:
+            return None
 
         os.makedirs(cache_dir, exist_ok=True)
-        # Extract device root path from backend_ref or find first MTP target
-        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", item.name)
         dest_dir = os.path.join(cache_dir, str(abs(hash(item.path))))
         os.makedirs(dest_dir, exist_ok=True)
         expected_dest = os.path.join(dest_dir, item.name)
-        if os.path.exists(expected_dest):
+        if os.path.exists(expected_dest) and os.path.getsize(expected_dest) > 0:
             item.preview_path = expected_dest
             return expected_dest
 
-        initialized = False
-        try:
-            pythoncom.CoInitialize()
-            initialized = True
-            shell = win32com.client.Dispatch("Shell.Application")
-            dest_ns = shell.NameSpace(dest_dir)
-            if dest_ns is None:
-                return None
+        with _MTP_TRANSFER_LOCK:
+            initialized = False
+            try:
+                pythoncom.CoInitialize()
+                initialized = True
+                shell = win32com.client.Dispatch("Shell.Application")
+                dest_ns = shell.NameSpace(dest_dir)
+                if dest_ns is None:
+                    return None
 
-            # Locate device target matching virtual path prefix
-            for target in self.discover_targets():
-                if item.path.startswith(target.name + "/"):
-                    shell_item = self._resolve_shell_item(
-                        shell, target.root_path, item.path, str(item.backend_ref or "")
-                    )
-                    if shell_item is not None:
-                        dest_ns.CopyHere(shell_item, SILENT_COPY_FLAGS)
-                        # Wait briefly for Windows MTP copy to finish
-                        for _ in range(40):
-                            if os.path.exists(expected_dest):
-                                item.preview_path = expected_dest
-                                return expected_dest
-                            # Check any file written into dest_dir
-                            written = list(Path(dest_dir).iterdir())
-                            if written:
-                                item.preview_path = str(written[0])
-                                return item.preview_path
-                            time.sleep(0.1)
-            return None
-        except Exception:
-            return None
-        finally:
-            if initialized:
-                pythoncom.CoUninitialize()
+                for target in self.discover_targets():
+                    if item.path.startswith(target.name + "/"):
+                        shell_item = self._resolve_shell_item(
+                            shell, target.root_path, item.path, str(item.backend_ref or "")
+                        )
+                        if shell_item is not None:
+                            dest_ns.CopyHere(shell_item, SILENT_COPY_FLAGS)
+                            for _ in range(30):
+                                if os.path.exists(expected_dest) and os.path.getsize(expected_dest) > 0:
+                                    item.preview_path = expected_dest
+                                    return expected_dest
+                                written = [p for p in Path(dest_dir).iterdir() if p.is_file() and p.stat().st_size > 0]
+                                if written:
+                                    item.preview_path = str(written[0])
+                                    return item.preview_path
+                                time.sleep(0.1)
+                return None
+            except Exception:
+                return None
+            finally:
+                if initialized:
+                    pythoncom.CoUninitialize()
 
     def delete_files(
         self,

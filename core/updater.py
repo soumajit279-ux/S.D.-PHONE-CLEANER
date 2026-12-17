@@ -23,7 +23,7 @@ try:
 except ImportError:
     _requests = None
 
-APP_VERSION = "4.3.20"
+APP_VERSION = "4.3.21"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/soumajit279-ux/S.D.-PHONE-CLEANER/main/version.json"
 REPO_ZIP_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip"
 WIN_EXE_URL = "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v1.0/S.D.PHONE_CLEANER_Windows11_App.exe"
@@ -417,8 +417,11 @@ def download_and_apply_update(
                 f'  move /y "{new_exe}" "{cur_exe}" >nul 2>&1 && goto :replaced\n'
                 "  timeout /t 1 /nobreak >nul\n"
                 ")\n"
+                f'if exist "{new_exe}" start "" "{new_exe}"\n'
+                "goto :cleanup\n"
                 ":replaced\n"
                 f'start "" "{cur_exe}"\n'
+                ":cleanup\n"
                 'del "%~f0"\n',
                 encoding="utf-8",
             )

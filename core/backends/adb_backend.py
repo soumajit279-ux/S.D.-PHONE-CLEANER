@@ -111,12 +111,12 @@ class ADBStorageBackend(StorageBackend):
         if progress_cb:
             progress_cb("Listing phone files via ADB...", 0, 0)
 
-        # Toybox stat/find on modern Android gives size, mtime, and path safely
+        # Toybox stat/find on modern Android skips slow Android/data, Android/obb, and .thumbnails while keeping Android/media (WhatsApp/Insta)
         cmd = [
             "-s",
             serial,
             "shell",
-            "find /sdcard -type f -exec stat -c '%s|%Y|%n' {} + 2>/dev/null",
+            "find /sdcard \\( -path '/sdcard/Android/data' -o -path '/sdcard/Android/obb' -o -path '*/.thumbnails' -o -path '*/.cache' -o -path '*/.Trash' \\) -prune -o -type f -exec stat -c '%s|%Y|%n' {} + 2>/dev/null",
         ]
         res = self._run_adb(cmd, timeout=120)
         if not res:

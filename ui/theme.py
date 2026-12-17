@@ -4,7 +4,7 @@ BLUE_WHITE_QSS = """
 QMainWindow, QDialog {
     background-color: #061A40;
     color: #0F172A;
-    font-family: "Segoe UI", Arial, sans-serif;
+    font-family: "Segoe UI", "Nirmala UI", "Segoe UI Emoji", Arial, sans-serif;
     font-size: 13px;
 }
 
@@ -17,7 +17,7 @@ QLabel {
     background-color: transparent;
 }
 
-QStackedWidget, QWidget#PageContainer {
+QStackedWidget, QWidget#PageContainer, QWidget#DashboardPage, QWidget#ScrollViewport {
     background-color: transparent;
 }
 
@@ -121,6 +121,24 @@ QPushButton#SecondaryBtn {
 
 QPushButton#SecondaryBtn:hover {
     background-color: #DBEAFE;
+}
+
+QPushButton#ToolTileBtn {
+    background-color: #F0F6FF;
+    color: #0F172A;
+    border: 1.5px solid #93C5FD;
+    border-radius: 11px;
+    padding: 10px 14px;
+    font-family: "Segoe UI", "Nirmala UI", "Segoe UI Emoji", Arial, sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    text-align: left;
+}
+
+QPushButton#ToolTileBtn:hover {
+    background-color: #DBEAFE;
+    border-color: #1A73E8;
+    color: #0B57D0;
 }
 
 QPushButton#DangerBtn {

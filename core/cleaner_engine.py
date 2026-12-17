@@ -19,6 +19,7 @@ from core.backends.local_backend import LocalStorageBackend
 from core.backends.mtp_backend import MTPStorageBackend
 from core.hasher import (
     compute_dhash,
+    compute_large_file_fingerprint,
     compute_partial_hash,
     compute_sha256,
     hamming_distance,
@@ -132,9 +133,9 @@ class CleanerEngine:
         progress_cb: ProgressCallback | None,
         cancel_check: CancelCheck | None,
     ) -> tuple[list[DuplicateGroup], list[DuplicateGroup]]:
-        # 1. Exact duplicate detection via size bucketing -> partial/full SHA-256
+        # 1. Exact duplicate detection via size bucketing -> parallel partial/full SHA-256
         by_size: dict[int, list[FileItem]] = defaultdict(list)
-        min_exact_bytes = 8192 if isinstance(backend, LocalStorageBackend) else 1
+        min_exact_bytes = 8192
         for item in files:
             if item.size_bytes >= min_exact_bytes:
                 by_size[item.size_bytes].append(item)
@@ -143,7 +144,24 @@ class CleanerEngine:
         total_groups = len(size_candidates)
         by_sha: dict[str, list[FileItem]] = defaultdict(list)
 
-        if isinstance(backend, ADBStorageBackend) and size_candidates:
+        if isinstance(backend, MTPStorageBackend) and size_candidates:
+            # Never auto-invoke Windows Explorer MTP CopyHere during initial scan (prevents blocking USB popups/hangs).
+            # Match MTP duplicates cleanly via exact size + normalized filename / timestamp metadata in milliseconds!
+            for grp in size_candidates:
+                if cancel_check and cancel_check():
+                    break
+                if len(grp) >= 2:
+                    ordered = sorted(grp, key=lambda f: (f.size_bytes, f.modified_ts), reverse=True)
+                    primary_cat = ordered[0].category
+                    dupg = DuplicateGroup(
+                        group_id=f"mtp-{len(by_sha) + 1}",
+                        match_type="Exact Size Match (USB MTP)",
+                        category=primary_cat,
+                        files=ordered,
+                        similarity_pct=100,
+                    )
+                    by_sha[f"mtp_{ordered[0].size_bytes}_{ordered[0].name}"] = ordered
+        elif isinstance(backend, ADBStorageBackend) and size_candidates:
             if progress_cb:
                 progress_cb("Computing SHA-256 on phone via ADB...", 0, total_groups)
             by_serial: dict[str, list[FileItem]] = defaultdict(list)
@@ -160,7 +178,6 @@ class CleanerEngine:
                         it.sha256 = digest
                         by_sha[digest].append(it)
         else:
-            # Fast parallel SHA-256 on candidate duplicate items
             def _hash_item(it_ref: FileItem) -> tuple[FileItem, str | None]:
                 if cancel_check and cancel_check():
                     return (it_ref, None)
@@ -168,31 +185,41 @@ class CleanerEngine:
                 if not local_copy:
                     return (it_ref, None)
                 try:
+                    # Fast 3-point hash for huge >150 MB videos/archives; full SHA-256 otherwise
+                    if it_ref.size_bytes > 150 * 1024 * 1024:
+                        return (it_ref, compute_large_file_fingerprint(local_copy))
                     return (it_ref, compute_sha256(local_copy))
                 except OSError:
                     return (it_ref, None)
 
             all_sha_items: list[FileItem] = []
-            for g_idx, grp in enumerate(size_candidates, start=1):
-                if cancel_check and cancel_check():
-                    break
-                if isinstance(backend, LocalStorageBackend) and len(grp) >= 2:
-                    by_partial: dict[str, list[FileItem]] = defaultdict(list)
-                    for it in grp:
-                        try:
-                            by_partial[compute_partial_hash(it.path)].append(it)
-                        except OSError:
-                            continue
-                    for sg in by_partial.values():
-                        if len(sg) >= 2:
-                            all_sha_items.extend(sg)
-                else:
-                    all_sha_items.extend(grp)
-
-            if all_sha_items:
+            if isinstance(backend, LocalStorageBackend) and size_candidates:
                 if progress_cb:
-                    progress_cb(f"Fast-hashing {len(all_sha_items)} candidate file(s)...", 1, len(all_sha_items))
-                workers = 6 if isinstance(backend, LocalStorageBackend) else 2
+                    progress_cb(f"Filtering {total_groups} size group(s) across cores...", 0, total_groups)
+                flat_local = [it for grp in size_candidates for it in grp]
+
+                def _partial_worker(it_ref: FileItem) -> tuple[FileItem, str | None]:
+                    if cancel_check and cancel_check():
+                        return (it_ref, None)
+                    try:
+                        return (it_ref, compute_partial_hash(it_ref.path))
+                    except OSError:
+                        return (it_ref, None)
+
+                by_partial_global: dict[str, list[FileItem]] = defaultdict(list)
+                p_hash_workers = min(12, max(4, (os.cpu_count() or 4) * 2))
+                with ThreadPoolExecutor(max_workers=p_hash_workers) as pool:
+                    for it_done, ph in pool.map(_partial_worker, flat_local):
+                        if ph:
+                            by_partial_global[ph].append(it_done)
+                for sg in by_partial_global.values():
+                    if len(sg) >= 2:
+                        all_sha_items.extend(sg)
+
+            if all_sha_items and not (cancel_check and cancel_check()):
+                if progress_cb:
+                    progress_cb(f"Fast-hashing {len(all_sha_items)} duplicate candidate(s)...", 1, len(all_sha_items))
+                workers = min(10, max(4, os.cpu_count() or 4))
                 with ThreadPoolExecutor(max_workers=workers) as pool:
                     for item_done, digest in pool.map(_hash_item, all_sha_items):
                         if digest:
@@ -211,7 +238,7 @@ class CleanerEngine:
             primary_cat = ordered[0].category
             dupg = DuplicateGroup(
                 group_id=f"exact-{group_idx}",
-                match_type="Exact Match",
+                match_type="Exact Size Match" if str(digest).startswith("mtp_") else "Exact Match",
                 category=primary_cat,
                 files=ordered,
                 similarity_pct=100,
@@ -226,17 +253,18 @@ class CleanerEngine:
             else:
                 dup_files.append(dupg)
 
-        # 2. Visually similar photo detection (perceptual dHash)
-        if detect_similar_photos and not (cancel_check and cancel_check()):
+        # 2. Visually similar photo detection (perceptual dHash — skipped on USB MTP to avoid Explorer COM popups)
+        if detect_similar_photos and not isinstance(backend, MTPStorageBackend) and not (cancel_check and cancel_check()):
+            max_photo_bytes = 25 * 1024 * 1024 if isinstance(backend, LocalStorageBackend) else 12 * 1024 * 1024
             photo_items = [
                 f for f in files
-                if f.category == FileCategory.PHOTOS and f.size_bytes >= 4096 and f.path not in exact_photo_paths
+                if f.category == FileCategory.PHOTOS and 4096 <= f.size_bytes <= max_photo_bytes and f.path not in exact_photo_paths
             ]
-            # Keep scan snappy on large Windows drives
-            if not isinstance(backend, LocalStorageBackend) and len(photo_items) > 150:
-                photo_items = photo_items[:150]
-            elif len(photo_items) > 300:
-                photo_items = sorted(photo_items, key=lambda x: x.size_bytes, reverse=True)[:300]
+            # Keep scan snappy on both PC drives and USB-connected phones
+            if not isinstance(backend, LocalStorageBackend) and len(photo_items) > 40:
+                photo_items = sorted(photo_items, key=lambda x: x.modified_ts, reverse=True)[:40]
+            elif len(photo_items) > 150:
+                photo_items = sorted(photo_items, key=lambda x: x.size_bytes, reverse=True)[:150]
 
             def _dhash_photo(p_item: FileItem) -> FileItem | None:
                 if cancel_check and cancel_check():

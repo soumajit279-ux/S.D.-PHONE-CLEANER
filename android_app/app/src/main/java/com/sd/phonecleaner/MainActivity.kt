@@ -1068,6 +1068,28 @@ fun SDPhoneCleanerApp() {
             "শুভ সন্ধ্যা" in spoken || "গুড ইভিনিং" in spoken || "good evening" in spoken -> {
                 if (lang == "bn") "শুভ সন্ধ্যা! বলুন ফোনে কী দেখে দেব?" else "Good evening! How can I help?"
             }
+            "কটা বাজে" in spoken || "কয়টা বাজে" in spoken || "কয়টা বাজে" in spoken || "সময় কত" in spoken || "সময় কত" in spoken ||
+                "what time" in spoken || "time now" in spoken -> {
+                val cal = Calendar.getInstance()
+                val h = cal.get(Calendar.HOUR_OF_DAY)
+                val h12 = if (h % 12 == 0) 12 else h % 12
+                val mn = cal.get(Calendar.MINUTE)
+                val slotBn = when {
+                    h < 6 -> "ভোর"
+                    h < 12 -> "সকাল"
+                    h < 17 -> "দুপুর"
+                    h < 20 -> "সন্ধ্যা"
+                    else -> "রাত"
+                }
+                if (lang == "bn") "এখন $slotBn ${h12}টা বেজে $mn মিনিট।" else "It's $h12:${mn.toString().padStart(2, '0')} right now."
+            }
+            "তারিখ" in spoken || "কী বার" in spoken || "কি বার" in spoken || "what date" in spoken || "what day" in spoken -> {
+                val fmt = java.text.SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault())
+                if (lang == "bn") "আজকের তারিখ হলো ${fmt.format(Date())}।" else "Today is ${fmt.format(Date())}."
+            }
+            spoken in setOf("হ্যাঁ", "হুম", "আচ্ছা", "ঠিক আছে", "ওকে", "বলো", "শুনছো", "ok", "okay", "yes", "yeah") -> {
+                if (lang == "bn") "হ্যাঁ শুনছি! বলুন, ফোন স্ক্যান করব, ফটো-ভিডিও দেখব, নাকি হ্যাক চেক করব?" else "I'm listening! Ask me about scan, photos, duplicates, or security."
+            }
             "কেমন আছ" in spoken || "কী খবর" in spoken || "ভালো আছ" in spoken || "কী করছ" in spoken || "কি করছ" in spoken || "how are you" in spoken -> {
                 if (lang == "bn") "আমি বেশ ভালো আছি! আপনি কেমন আছেন? বলুন, ফোনে কী দেখে দেব?"
                 else "I'm doing great! Hope you're well too. What would you like me to check?"
@@ -1273,9 +1295,9 @@ fun SDPhoneCleanerApp() {
                 else "Opening Recent Deleted & Backup Vault to restore deleted photos, videos, and files."
             }
             else -> when (lang) {
-                "bn" -> "এই বিষয়ে সরাসরি তথ্য আমার কাছে নেই, তবে ফোনে কী বেশি জায়গা খাচ্ছে, ফটো-ভিডিও, ডুপ্লিকেট বা হ্যাক চেক করতে চাইলে বলুন, এখনি দেখে দিচ্ছি।"
-                "hi" -> "इस बारे में अभी मेरे पास जानकारी नहीं है, लेकिन फ़ोन की स्टोरेज, फ़ोटो या सुरक्षा जांचने के लिए जो चाहें पूछ सकते हैं।"
-                else -> "I don't have outside info for that, but I'm right here if you want me to see what's using storage, find duplicates, or scan for risks."
+                "bn" -> "আপনার কথাটা পুরোপুরি ধরতে পারিনি—আপনি কি স্মার্ট স্ক্যান, ফটো-ভিডিও, ডুপ্লিকেট বা হ্যাক চেক করতে চাইছেন? আরেকটু স্পষ্ট করে বলুন।"
+                "hi" -> "मैं आपकी बात पूरी तरह समझ नहीं पाया—क्या आप स्मार्ट स्कैन, फ़ोटो, डुप्लीकेट या सुरक्षा जांच के बारे में पूछ रहे हैं?"
+                else -> "I didn't quite catch what you need — would you like me to inspect storage, find duplicates, or scan for risks?"
             }
         }
     }

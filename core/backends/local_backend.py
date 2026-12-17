@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import psutil
 from send2trash import send2trash
@@ -19,8 +20,17 @@ SKIP_DIRS = {
     "windows",
     "windows.old",
     "windowsapps",
+    "winsxs",
+    "system32",
+    "syswow64",
+    "servicing",
+    "installer",
+    "assembly",
+    "crashdumps",
     "$windows.~bt",
+    "$windows.~ws",
     "$winreagent",
+    "msdownld.tmp",
     "config.msi",
     "recovery",
     "program files",
@@ -35,17 +45,32 @@ SKIP_DIRS = {
     "nvidia",
     "amd",
     "steam",
+    "steamapps",
     "steamlibrary",
     "epic games",
     "riot games",
+    "xboxgames",
+    "unrealengine",
+    "unity",
     "onedrivetemp",
     "node_modules",
     "site-packages",
     ".venv",
     "venv",
+    ".android",
+    ".cargo",
+    ".rustup",
+    ".pyenv",
+    ".conda",
     ".gradle",
     ".npm",
     ".cache",
+    "cache2",
+    "code cache",
+    "gpucache",
+    "shadercache",
+    "dawncache",
+    "obj",
     ".git",
     "__pycache__",
     "__macosx",
@@ -203,13 +228,68 @@ class LocalStorageBackend(StorageBackend):
         norm_root = os.path.normpath(root)
         is_root_drive = (len(norm_root) <= 3 and norm_root.endswith(("\\", ":")))
 
-        while stack:
+        def _walk_subtree(start_dir: str) -> tuple[list[FileItem], list[str]]:
+            local_files: list[FileItem] = []
+            local_errs: list[str] = []
+            sub_stack = [start_dir]
+            while sub_stack:
+                if cancel_check and cancel_check():
+                    break
+                current_dir = sub_stack.pop()
+                try:
+                    with os.scandir(current_dir) as entries:
+                        for entry in entries:
+                            if cancel_check and cancel_check():
+                                break
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    ename_low = entry.name.lower()
+                                    if entry.name.startswith((".", "$")) or ename_low in SKIP_DIRS:
+                                        continue
+                                    if is_root_drive:
+                                        try:
+                                            attrs = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+                                            if attrs & 0x6:
+                                                continue
+                                        except OSError:
+                                            pass
+                                    sub_stack.append(entry.path)
+                                elif entry.is_file(follow_symlinks=False):
+                                    st = entry.stat(follow_symlinks=False)
+                                    if is_root_drive:
+                                        if st.st_size < 1024:
+                                            continue
+                                        _, ext_chk = os.path.splitext(entry.name.lower())
+                                        if ext_chk in SKIP_ROOT_DRIVE_EXTS:
+                                            continue
+                                    cat, ext = classify_extension(entry.name)
+                                    local_files.append(
+                                        FileItem(
+                                            path=entry.path,
+                                            name=entry.name,
+                                            size_bytes=st.st_size,
+                                            modified_ts=st.st_mtime,
+                                            category=cat,
+                                            extension=ext,
+                                            backend_type=BackendType.LOCAL,
+                                            preview_path=entry.path,
+                                            social_source=detect_social_source(entry.path),
+                                        )
+                                    )
+                            except (PermissionError, OSError) as exc:
+                                local_errs.append(f"Skipped {entry.path}: {exc}")
+                except (PermissionError, OSError) as exc:
+                    local_errs.append(f"Cannot open {current_dir}: {exc}")
+            return local_files, local_errs
+
+        # Expand top-level directories first so any drive (C:, D:, E:, F:, external SSD) walks in parallel!
+        parallel_seeds: list[str] = []
+        for root_dir in stack:
             if cancel_check and cancel_check():
                 break
-            current_dir = stack.pop()
             try:
-                with os.scandir(current_dir) as entries:
-                    for entry in entries:
+                with os.scandir(root_dir) as top_entries:
+                    for entry in top_entries:
                         if cancel_check and cancel_check():
                             break
                         try:
@@ -220,12 +300,12 @@ class LocalStorageBackend(StorageBackend):
                                 if is_root_drive:
                                     try:
                                         attrs = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
-                                        if attrs & 0x6:  # FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
+                                        if attrs & 0x6:
                                             continue
                                     except OSError:
                                         pass
-                                stack.append(entry.path)
-                            elif entry.is_file(follow_symlinks=False):
+                                parallel_seeds.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False) and not target.id.startswith("local_personal:"):
                                 st = entry.stat(follow_symlinks=False)
                                 if is_root_drive:
                                     if st.st_size < 1024:
@@ -234,25 +314,34 @@ class LocalStorageBackend(StorageBackend):
                                     if ext_chk in SKIP_ROOT_DRIVE_EXTS:
                                         continue
                                 cat, ext = classify_extension(entry.name)
-                                item = FileItem(
-                                    path=entry.path,
-                                    name=entry.name,
-                                    size_bytes=st.st_size,
-                                    modified_ts=st.st_mtime,
-                                    category=cat,
-                                    extension=ext,
-                                    backend_type=BackendType.LOCAL,
-                                    preview_path=entry.path,
-                                    social_source=detect_social_source(entry.path),
+                                files.append(
+                                    FileItem(
+                                        path=entry.path,
+                                        name=entry.name,
+                                        size_bytes=st.st_size,
+                                        modified_ts=st.st_mtime,
+                                        category=cat,
+                                        extension=ext,
+                                        backend_type=BackendType.LOCAL,
+                                        preview_path=entry.path,
+                                        social_source=detect_social_source(entry.path),
+                                    )
                                 )
-                                files.append(item)
                                 scanned_count += 1
-                                if progress_cb and scanned_count % 250 == 0:
-                                    progress_cb(f"Scanning: {entry.name}", scanned_count, 0)
                         except (PermissionError, OSError) as exc:
                             errors.append(f"Skipped {entry.path}: {exc}")
             except (PermissionError, OSError) as exc:
-                errors.append(f"Cannot open {current_dir}: {exc}")
+                errors.append(f"Cannot open {root_dir}: {exc}")
+
+        if parallel_seeds and not (cancel_check and cancel_check()):
+            workers = min(8, max(2, os.cpu_count() or 4), len(parallel_seeds))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for sub_f, sub_e in pool.map(_walk_subtree, parallel_seeds):
+                    files.extend(sub_f)
+                    errors.extend(sub_e)
+                    scanned_count += len(sub_f)
+                    if progress_cb and sub_f:
+                        progress_cb(f"Scanning: {sub_f[-1].name} ({scanned_count} files)", scanned_count, 0)
 
         if progress_cb:
             progress_cb(f"Found {len(files)} files", len(files), len(files))

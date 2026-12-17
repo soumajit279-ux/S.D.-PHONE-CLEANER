@@ -374,11 +374,10 @@ class WindowsVoiceGuide:
                             base = sum(echo_samples) / max(1, len(echo_samples))
                             gate = max(620.0, base * 2.15)
                             continue
-                        # Only sustained periodic human vocal speech triggers barge-in (ignores coughs & knocks!)
                         if is_voiced:
                             voiced_hits += 1
                             gap_miss = 0
-                            if voiced_hits >= 7:
+                            if voiced_hits >= 5:
                                 triggered = True
                                 break
                         else:
@@ -386,11 +385,14 @@ class WindowsVoiceGuide:
                             if gap_miss >= 2:
                                 voiced_hits = 0
                 if triggered:
-                    self._barge_triggered_gen = my_gen
-                    self.stop()
-                    self._on_barge_in()
+                    # Wait for RawInputStream __exit__ below before signalling barge-in
+                    pass
             except Exception:
                 pass
+            if triggered:
+                self._barge_triggered_gen = my_gen
+                self.stop()
+                self._on_barge_in()
 
         threading.Thread(target=_watch, daemon=True).start()
 
@@ -413,6 +415,12 @@ class WindowsVoiceGuide:
                     self._start_barge_in_watcher(my_gen)
 
                 played = False
+                try:
+                    import certifi  # type: ignore
+
+                    os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+                except Exception:
+                    pass
                 try:
                     import asyncio
                     import edge_tts  # type: ignore
@@ -678,8 +686,8 @@ def _analyze_pcm16_speech(
     low_ratio = low_sq / max(total_sq, 1.0)
     zcr = crossings / float(max(1, n - 1))
 
-    # Reject transient knocks/claps (crest > 5.2) and broadband cough/hiss bursts (low_ratio < 0.38 or zcr > 0.24)
-    is_speech_band = (crest <= 5.2) and (low_ratio >= 0.38) and (0.01 <= zcr <= 0.24)
+    # Reject transient knocks/claps (crest > 5.5) and broadband cough/hiss bursts (low_ratio < 0.30 or zcr > 0.27)
+    is_speech_band = (crest <= 5.5) and (low_ratio >= 0.30) and (0.01 <= zcr <= 0.27)
     if not is_speech_band or len(lp_decim) < 60:
         return (rms, False, False)
 
@@ -712,7 +720,7 @@ def _analyze_pcm16_speech(
                 if best_corr >= 0.72:
                     break
 
-    return (rms, best_corr >= 0.56, is_speech_band)
+    return (rms, best_corr >= 0.48, is_speech_band)
 
 
 def _record_mic_wav_vad(
@@ -754,18 +762,17 @@ def _record_mic_wav_vad(
         wait_limit_blocks = max(25, int(min(max_sec - 2.0, 10.5) / block_dur))
 
         ambient_samples: list[float] = []
-        speech_gate = 75.0
+        speech_gate = 48.0
         with sd.RawInputStream(device=dev_arg, samplerate=use_sr, channels=1, dtype="int16", blocksize=block_frames) as stream:
             for idx in range(max_blocks):
                 if cancel_event is not None and cancel_event.is_set():
                     return (False, "__CANCELLED__")
                 data, _overflow = stream.read(block_frames)
                 raw = bytes(data)
-                if idx < 3 and not heard_voice:
+                if idx == 0 and not heard_voice:
                     rms0 = _pcm16_rms(raw)
                     ambient_samples.append(rms0)
-                    avg_amb = sum(ambient_samples) / len(ambient_samples)
-                    speech_gate = max(75.0, min(220.0, avg_amb * 1.95))
+                    speech_gate = max(48.0, min(180.0, rms0 * 1.85))
                     pre_roll.append(raw)
                     continue
                 rms, is_voiced, is_band = _analyze_pcm16_speech(raw, sample_rate=use_sr, min_rms=speech_gate)
@@ -775,12 +782,19 @@ def _record_mic_wav_vad(
                         pre_roll.pop(0)
                     if is_voiced:
                         voiced_start += 1
+                    elif is_band and rms >= speech_gate and voiced_start >= 1:
+                        voiced_start += 1
                     else:
-                        # Strictly ignore coughs, knocks, and non-language noises while idle!
-                        voiced_start = 0
-                    if voiced_start >= 3:
+                        # Gently decay on single consonant rather than dropping short words like 'কি বললে?'
+                        voiced_start = max(0, voiced_start - 1)
+                        if not is_band and rms < speech_gate * 1.1:
+                            ambient_samples.append(rms)
+                            if len(ambient_samples) > 10:
+                                ambient_samples.pop(0)
+                            speech_gate = max(45.0, min(180.0, (sum(ambient_samples) / len(ambient_samples)) * 1.85))
+                    if voiced_start >= 2:
                         heard_voice = True
-                        voiced_blocks_in_utt = voiced_start
+                        voiced_blocks_in_utt = max(1, voiced_start)
                         silent_blocks = 0
                         captured_blocks.extend(pre_roll)
                         pre_roll.clear()
@@ -791,16 +805,16 @@ def _record_mic_wav_vad(
                     if is_voiced:
                         voiced_blocks_in_utt += 1
                         silent_blocks = 0
-                    elif is_band and rms >= speech_gate * 0.70:
+                    elif is_band and rms >= speech_gate * 0.65:
                         silent_blocks = 0
                     else:
                         silent_blocks += 1
-                        if silent_blocks >= 22 and len(captured_blocks) >= 10:
+                        if silent_blocks >= 12 and len(captured_blocks) >= 7:
                             break
 
         if cancel_event is not None and cancel_event.is_set():
             return (False, "__CANCELLED__")
-        if not heard_voice or len(captured_blocks) < 6 or voiced_blocks_in_utt < 4:
+        if not heard_voice or len(captured_blocks) < 5 or voiced_blocks_in_utt < 2:
             return (False, "__TIMEOUT__")
 
         full_pcm = b"".join(captured_blocks)
@@ -1146,18 +1160,23 @@ def _describe_file_context(item: object, lang: str) -> str:
 def is_repeat_last_query(query: str) -> bool:
     """Return True if the user missed or didn't understand what the assistant just said and asks it to repeat."""
     q = query.lower().strip()
-    if any(p in q for p in ("ছিলাম", "ছিলে", "আগে", "আগের", "earlier", "previous", "before", "पहले", "पिछली")) and not any(
-        x in q for x in ("আরেকবার", "আর একবার", "বুঝ", "শুনতে", "কিভাবে বললে", "কীভাবে বললে")
+    if any(p in q for p in ("ছিলাম", "ছিলে", "ছিল", "আগে", "আগের", "earlier", "previous", "before", "पहले", "पिछली")) and not any(
+        x in q for x in ("আরেকবার", "আরেক বার", "আর একবার", "বুঝ", "শুনতে", "শোনা", "কিভাবে বললে", "কীভাবে বললে")
     ):
         return False
+    if q in {"মানে", "মানে?", "মানে কী", "মানে কি", "কী?", "কি?", "কী", "কি", "আবার?", "পুনরায়?"}:
+        return True
     return any(
         k in q
         for k in (
-            "কি বললে", "কী বললে", "কি বলছো", "কী বলছো", "কি বলছ?", "কী বলছ?", "কি বলছ!", "কী বলছ!",
-            "কি বললো", "কী বললো", "কি বলছে", "কী বলছে", "কি বলছেন", "কী বলছেন", "কি বলেছ", "কী বলেছ",
-            "কিভাবে বললে", "কীভাবে বললে",
-            "আরেকবার", "আর একবার", "বুঝতে পারলাম না", "বুঝতে পারছি না", "বুঝতে পারিনি", "বুঝলাম না",
-            "বুঝিনি", "বুঝি নি", "বুঝি নাই", "শুনতে পেলাম না", "শুনতে পাইনি", "শুনতে পাই নাই", "আবার বল",
+            "কি বললে", "কী বললে", "কি বলে", "কী বলে", "কি বলো", "কী বলো", "কি বললা", "কী বললা",
+            "কি বলছো", "কী বলছো", "কি বলছ?", "কী বলছ?", "কি বলছ!", "কী বলছ!",
+            "কি বললো", "কী বললো", "কি বলল", "কী বলল", "কি বলছে", "কী বলছে",
+            "কি বলছেন", "কী বলছেন", "কি বলেছ", "কী বলেছ", "কিভাবে বললে", "কীভাবে বললে",
+            "আরেকবার", "আরেক বার", "আর একবার", "আবার বল", "বুঝতে পারলাম না", "বুঝতে পারছি না", "বুঝতে পারিনি", "বুঝলাম না",
+            "বুঝিনি", "বুঝি নি", "বুঝি নাই", "বোঝা যাচ্ছে না", "বুঝা যায় না", "বুঝা যাচ্ছে না",
+            "শুনতে পেলাম না", "শুনতে পাইনি", "শুনতে পাই নাই", "শুনতে পাই না", "শোনা যাচ্ছে না",
+            "একটু জোরে বল", "আরেকবার শুনি",
             "what did you say", "what were you saying", "say again", "say that again",
             "come again", "repeat that", "pardon", "didn't understand", "did not understand",
             "didn't catch", "did not catch", "couldn't hear", "could not hear",
@@ -1175,7 +1194,8 @@ def is_history_recall_query(query: str) -> bool:
         k in q
         for k in (
             "আগে কী বল", "আগে কি বল", "আগে কী কথা", "আগে কি কথা", "আগের কথা", "আগের কনভার",
-            "আগের প্রশ্ন", "কী বলছিলাম", "কি বলছিলাম", "কী বলেছিলে", "কি বলেছিলে", "কী বলছিলে", "কি বলছিলে",
+            "আগের প্রশ্ন", "কী বলছিলাম", "কি বলছিলাম", "কী বলেছিলে", "কি বলেছিলে",
+            "কী বলছিলে", "কি বলছিলে", "কী বলছিল", "কি বলছিল", "কী বলেছিল", "কি বলেছিল",
             "বলো কী বল", "বলো কি বল", "বলতো আগে", "আবার বলো",
             "মনে আছে", "রিপিট", "কথা হচ্ছিল", "earlier", "previous", "before", "conversation",
             "what did i", "what did you", "repeat", "history", "last message", "earlier talk",
@@ -1184,71 +1204,20 @@ def is_history_recall_query(query: str) -> bool:
     )
 
 
-def build_vip_voice_reply(
+def _build_vip_voice_reply_inner(
     query: str,
     language: str = "en",
     scan: ScanResult | None = None,
     memory: AIBrainMemory | None = None,
 ) -> tuple[str, str, int | None, str | None]:
-    """Conversational Gemini-style VIP assistant restricted strictly to in-app telemetry & tools."""
+    """Core intent router invoked by build_vip_voice_reply after language detection."""
     q = query.lower().strip()
     lang = language
+    detected_new_lang: str | None = None
     clean_name = clean_spoken_name(memory.user_name, memory.user_email) if memory else ""
     who = f"{clean_name}, " if clean_name else ""
 
-    # 1. Live language switch commands (all 10 languages)
-    if any(k in q for k in ("bengali", "bangla", "বাংলা")):
-        return ("হ্যাঁ, এখন থেকে আমি বাংলায় কথা বলব। বলুন, স্মার্ট স্ক্যান, ফটো নাকি হ্যাক চেক করব?", "Switching to Bengali.", None, "bn")
-    if any(k in q for k in ("english", "ইংরেজি")):
-        return ("Sure! Switching to English now — ask me about photos, duplicates, hack check, or tools.", "Switching to English.", None, "en")
-    if any(k in q for k in ("hindi", "হিন্দি", "हिंदी")):
-        return ("हाँ बिल्कुल! अब से मैं हिंदी में बात करूँगा। बताइए क्या चेक करना है?", "Switching to Hindi.", None, "hi")
-    if any(k in q for k in ("tamil", "তামিল", "தமிழ்")):
-        return ("சரி, இப்போது தமிழ் மொழியில் பேசுகிறேன்.", "Switching to Tamil.", None, "ta")
-    if any(k in q for k in ("telugu", "তেলুগু", "తెలుగు")):
-        return ("సరే, ఇప్పుడు తెలుగులో మాట్లాడుతున్నాను.", "Switching to Telugu.", None, "te")
-    if any(k in q for k in ("marathi", "মারাঠি", "मराठी")):
-        return ("होय, आता मी मराठीत बोलत आहे.", "Switching to Marathi.", None, "mr")
-    if any(k in q for k in ("spanish", "español", "স্প্যানিশ")):
-        return ("¡Claro! Ahora hablo en español.", "Switching to Spanish.", None, "es")
-    if any(k in q for k in ("arabic", "আরবি", "العربية")):
-        return ("حسناً، سأتحدث بالعربية الآن.", "Switching to Arabic.", None, "ar")
-    if any(k in q for k in ("french", "français", "ফ্রেঞ্চ")):
-        return ("D'accord, je parle français maintenant.", "Switching to French.", None, "fr")
-    if any(k in q for k in ("german", "deutsch", "জার্মান")):
-        return ("Verstanden, ich spreche jetzt Deutsch.", "Switching to German.", None, "de")
-    if any(k in q for k in ("portuguese", "português", "পর্তুগিজ")):
-        return ("Tudo bem, agora falo português.", "Switching to Portuguese.", None, "pt")
-    if any(k in q for k in ("russian", "русский", "রুশ", "রাশিয়ান")):
-        return ("Хорошо, теперь я говорю по-русски.", "Switching to Russian.", None, "ru")
-    if any(k in q for k in ("japanese", "日本語", "জাপানি")):
-        return ("はい、これからは日本語でお話しします。", "Switching to Japanese.", None, "ja")
-    if any(k in q for k in ("korean", "한국어", "কোরিয়ান")):
-        return ("네, 이제 한국어로 말씀드리겠습니다.", "Switching to Korean.", None, "ko")
-    if any(k in q for k in ("chinese", "mandarin", "中文", "চাইনিজ", "চীনা")):
-        return ("好的，现在开始我用中文交流。", "Switching to Chinese.", None, "zh")
-    if any(k in q for k in ("italian", "italiano", "ইতালিয়ান")):
-        return ("Perfetto, ora parlo italiano.", "Switching to Italian.", None, "it")
-    if any(k in q for k in ("turkish", "türkçe", "তুর্কি")):
-        return ("Tamam, artık Türkçe konuşuyorum.", "Switching to Turkish.", None, "tr")
-    if any(k in q for k in ("indonesian", "bahasa", "ইন্দোনেশিয়ান")):
-        return ("Baik, sekarang saya berbicara Bahasa Indonesia.", "Switching to Indonesian.", None, "id")
-
-    # 1b. Capabilities / What can you do
-    if any(k in q for k in (
-        "what can you do", "who are you", "capabilities", "feature", "help",
-        "কী করতে পারো", "কি করতে পারো", "কী পারো", "কি পারো", "করতে পারবে", "কি কি করবে", "কী কী করবে",
-        "কি কি কাজ", "কী কী কাজ", "কি কি পারো", "কী কী পারো", "তুমি কে", "সাহায্য",
-        "ki korte paro", "ki paro", "ki koro", "kya kar sakte", "क्या कर सकते",
-    )):
-        hear_ack = "হ্যাঁ একদম পরিষ্কার শুনতে পাচ্ছি! " if "শুন" in q or "hear" in q else ""
-        en_ack = "Yes, I can hear you clearly! " if "hear" in q else ""
-        en_cap = f"{who}{en_ack}I can run Smart Scan, check if your device is hacked, inspect risky APKs/EXEs, find duplicate photos & files, check Battery mAh, Data Usage, UPI Protector, and open Backup Vault. Outside this app, I don't have access."
-        bn_cap = f"{who}{hear_ack}আমি এই অ্যাপের ভেতরের সব কাজ করতে পারি—স্মার্ট স্ক্যান, ডিভাইস হ্যাক বা ভাইরাস চেক, ডুপ্লিকেট ফটো ও ফাইল খোঁজা, ব্যাটারি ও ডেটা ইউজেস দেখা, এবং UPI প্রোটেক্টর ও ব্যাকআপ ভল্ট খোলা। তবে অ্যাপের বাইরের কাজের পারমিশন আমার নেই।"
-        hi_cap = f"{who}मैं इस ऐप के अंदर स्मार्ट स्कैन, डिवाइस हैक चेक, डुप्लीकेट फ़ोटो/फ़ाइलें, बैटरी, डेटा यूज़ेज, UPI प्रोटेक्टर और बैकअप वॉल्ट में मदद कर सकता हूँ—ऐप के बाहर की जानकारी का एक्सेस मेरे पास नहीं है।"
-        return (bn_cap if lang == "bn" else hi_cap if lang == "hi" else en_cap, en_cap, None, None)
-
-    # 1d. Repeat missed reply & Conversation History recall
+    # 1b. Repeat missed reply & Conversation History recall (HIGHEST PRIORITY after explicit language-only toggle)
     if is_history_recall_query(q):
         hist = list(getattr(memory, "chat_history", []) or []) if memory else []
         last_spoken = str(getattr(memory, "last_assistant_reply", "") or "").strip() if memory else ""
@@ -1260,11 +1229,11 @@ def build_vip_voice_reply(
                 bn_rep = f"আমি এই কথা বলছিলাম আপনাকে: '{last_spoken}'।"
                 hi_rep = f"मैं आपसे यही कह रहा था: '{last_spoken}'।"
                 en_rep = f"Here is what I just said: '{last_spoken}'."
-                return (bn_rep if lang == "bn" else hi_rep if lang == "hi" else en_rep, en_rep, None, None)
+                return (bn_rep if lang == "bn" else hi_rep if lang == "hi" else en_rep, en_rep, None, detected_new_lang)
             bn_none = "আমি এখনো নতুন কিছু বলিনি—বলুন, স্মার্ট স্ক্যান, ফটো, ভিডিও নাকি হ্যাক চেক করে দেব?"
             hi_none = "मैंने अभी कुछ नहीं कहा—बताइए स्मार्ट स्कैन, फ़ोटो या हैक चेक में क्या मदद करूँ?"
             en_none = "I haven't spoken a reply yet — ask me about Smart Scan, storage, photos, or security!"
-            return (bn_none if lang == "bn" else hi_none if lang == "hi" else en_none, en_none, None, None)
+            return (bn_none if lang == "bn" else hi_none if lang == "hi" else en_none, en_none, None, detected_new_lang)
 
         if hist:
             last_t = hist[-1]
@@ -1274,15 +1243,109 @@ def build_vip_voice_reply(
             bn_rec = f"আমরা এই নিয়ে কথা বলছিলাম—এর আগে আপনি জিজ্ঞাসা করেছিলেন: '{lu}', আর আমি বলেছিলাম: '{la}'।{earlier}"
             hi_rec = f"हम इस बारे में बात कर रहे थे—इससे पहले आपने पूछा था: '{lu}', और मैंने कहा था: '{la}'।"
             en_rec = f"We were talking about this—earlier you asked '{lu}', and I replied: '{la}'."
-            return (bn_rec if lang == "bn" else hi_rec if lang == "hi" else en_rec, en_rec, None, None)
+            return (bn_rec if lang == "bn" else hi_rec if lang == "hi" else en_rec, en_rec, None, detected_new_lang)
         if last_spoken:
             bn_sp = f"একটু আগে আমি বলেছিলাম: '{last_spoken}'। আর কিছু জানতে চাইলে বলুন।"
             en_sp = f"Just now I said: '{last_spoken}'. Ask me anything else anytime."
-            return (bn_sp if lang == "bn" else en_sp, en_sp, None, None)
+            return (bn_sp if lang == "bn" else en_sp, en_sp, None, detected_new_lang)
         bn_empty = "এখনো কোনো আগের কথোপকথন জমা নেই—এখন থেকে আপনার প্রতিটি কথা আমি মনে রাখব।"
         hi_empty = "अभी तक पिछली बातचीत सहेजी नहीं गई है—अब से मैं हमारी बातचीत याद रखूँगा।"
         en_empty = "We haven't had an earlier exchange saved yet, but I'll remember our conversation from now on."
-        return (bn_empty if lang == "bn" else hi_empty if lang == "hi" else en_empty, en_empty, None, None)
+        return (bn_empty if lang == "bn" else hi_empty if lang == "hi" else en_empty, en_empty, None, detected_new_lang)
+
+    # 1c. Capabilities / What can you do
+    if any(k in q for k in (
+        "what can you do", "who are you", "capabilities", "feature", "help",
+        "কী করতে পারো", "কি করতে পারো", "কী পারো", "কি পারো", "করতে পারবে", "কি কি করবে", "কী কী করবে",
+        "কি কি কাজ", "কী কী কাজ", "কি কি পারো", "কী কী পারো", "তুমি কে", "তোমার নাম", "সাহায্য",
+        "ki korte paro", "ki paro", "ki koro", "kya kar sakte", "क्या कर सकते",
+    )):
+        hear_ack = "হ্যাঁ একদম পরিষ্কার শুনতে পাচ্ছি! " if "শুন" in q or "hear" in q else ""
+        en_ack = "Yes, I can hear you clearly! " if "hear" in q else ""
+        en_cap = f"{who}{en_ack}I'm S.D. Phone Cleaner, your smart assistant. I can scan drives or your USB phone, check duplicates, inspect risky APKs/EXEs, check free space, battery & data usage, and open Backup Vault."
+        bn_cap = f"{who}{hear_ack}আমি এসডি ফোন ক্লিনার, আপনার স্মার্ট অ্যাসিস্ট্যান্ট। আমি পিসি বা ইউএসবি ফোনের স্মার্ট স্ক্যান, ডুপ্লিকেট ফটো-ফাইল খোঁজা, হ্যাক/ভাইরাস চেক, ফ্রি স্পেস দেখা ও সিকিউরিটি টুল চালাতে পারি।"
+        hi_cap = f"{who}मैं एसडी फ़ोन क्लीनर असिस्टेंट हूँ—स्मार्ट स्कैन, डिवाइस हैक चेक, डुप्लीकेट फ़ोटो/फ़ाइलें, बैटरी और स्टोरेज में तुरंत मदद कर सकता हूँ।"
+        return (bn_cap if lang == "bn" else hi_cap if lang == "hi" else en_cap, en_cap, None, detected_new_lang)
+
+    # 1e. Everyday Common-Sense Q&A (Current time, Date, Identity, Safety reassurance, How-to, Math)
+    if any(k in q for k in ("কটা বাজে", "কয়টা বাজে", "কয়টা বাজে", "সময় কত", "সময় কত", "what time", "time now", "कितने बजे")):
+        now = datetime.now()
+        hr12 = now.hour % 12 or 12
+        ampm_bn = "ভোর" if now.hour < 6 else "সকাল" if now.hour < 12 else "দুপুর" if now.hour < 17 else "সন্ধ্যা" if now.hour < 20 else "রাত"
+        en_tm = f"It's {now.strftime('%I:%M %p')} right now."
+        bn_tm = f"এখন {ampm_bn} {hr12}টা বেজে {now.minute} মিনিট।"
+        return (bn_tm if lang == "bn" else en_tm, en_tm, None, detected_new_lang)
+
+    if any(k in q for k in ("তারিখ", "কী বার", "কি বার", "আজকে কি দিন", "what date", "what day", "today's date")):
+        now = datetime.now()
+        days_bn = ["সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার", "শুক্রবার", "শনিবার", "রবিবার"]
+        en_dt = f"Today is {now.strftime('%A, %d %B %Y')}."
+        bn_dt = f"আজ {days_bn[now.weekday()]}, {now.strftime('%d %B %Y')}।"
+        return (bn_dt if lang == "bn" else en_dt, en_dt, None, detected_new_lang)
+
+    if any(k in q for k in ("আমার নাম", "আমাকে চেনো", "my name", "who am i")):
+        if clean_name:
+            bn_me = f"অবশ্যই চিনি! আপনার নাম {clean_name}।"
+            en_me = f"Yes, you're {clean_name}!"
+            return (bn_me if lang == "bn" else en_me, en_me, None, detected_new_lang)
+        return ("এখনো আপনার নাম সেভ করা নেই—AI Voice Setup থেকে আপনার নাম সেট করে নিতে পারেন।" if lang == "bn" else "Your name isn't saved yet — set it anytime in AI Voice Setup.", "Set your name in AI Voice Setup.", None, detected_new_lang)
+
+    if any(k in q for k in ("ফিরে পাব", "হারিয়ে যাবে", "হারিয়ে যাবে", "রিসাইকেল বিন", "recycle bin", "safe delete", "lose file")):
+        bn_sf = "চিন্তা নেই! আমি অনুমতি ছাড়া কোনো ফাইল ডিলিট করি না। লোকাল ফাইল ডিলিট করলে তা Windows Recycle Bin ও আমাদের Backup Vault-এ নিরাপদে জমা থাকে, সেখান থেকে সহজেই ফিরিয়ে আনতে পারবেন।"
+        en_sf = "Don't worry — nothing is deleted without your permission. Deleted PC files go safely to Windows Recycle Bin and our Recent Deleted Backup Vault so you can restore them anytime."
+        return (bn_sf if lang == "bn" else en_sf, en_sf, None, detected_new_lang)
+
+    if any(k in q for k in ("কীভাবে কানেক্ট", "কিভাবে কানেক্ট", "ফোন কানেক্ট", "usb", "mtp", "কাজ করে কীভাবে", "কিভাবে কাজ")):
+        bn_cn = "ফোন USB কেবলে ল্যাপটপে লাগিয়ে ফোনে 'File Transfer (MTP)' অন করুন এবং ওপরে 'Refresh' টিপে 'Scan Storage' চাপুন। পিসির যেকোনো ড্রাইভও সরাসরি সিলেক্ট করে স্ক্যান করতে পারেন।"
+        en_cn = "Plug your phone via USB cable, choose 'File Transfer (MTP)' on the phone, click Refresh, and hit Scan Storage. You can also scan any PC drive directly."
+        return (bn_cn if lang == "bn" else en_cn, en_cn, None, detected_new_lang)
+
+    if any(k in q for k in ("ফ্রি স্পেস", "খালি আছে", "ফাঁকা আছে", "বাকি আছে", "free space", "how much free", "disk space")):
+        if scan is not None and scan.target.total_bytes > 0:
+            en_fs = f"On {scan.target.name}, {format_bytes(scan.target.free_bytes)} is free out of {format_bytes(scan.target.total_bytes)}."
+            bn_fs = f"{scan.target.name}-এ মোট {format_bytes(scan.target.total_bytes)}-এর মধ্যে {format_bytes(scan.target.free_bytes)} জায়গা খালি আছে।"
+            return (bn_fs if lang == "bn" else en_fs, en_fs, 0, detected_new_lang)
+        try:
+            import psutil
+
+            sys_u = psutil.disk_usage(str(Path.home()))
+            en_fs2 = f"Your main Windows drive has {format_bytes(sys_u.free)} free out of {format_bytes(sys_u.total)}."
+            bn_fs2 = f"আপনার উইন্ডোজ ড্রাইভে মোট {format_bytes(sys_u.total)}-এর মধ্যে {format_bytes(sys_u.free)} জায়গা খালি আছে।"
+            return (bn_fs2 if lang == "bn" else en_fs2, en_fs2, 0, detected_new_lang)
+        except Exception:
+            pass
+
+    if any(k in q for k in ("স্ক্যান হয়েছে", "স্ক্যান হয়েছে", "রেজাল্ট", "কী পেলে", "কি পেলে", "scan status", "scan result")):
+        if scan is not None:
+            dups = len(scan.duplicate_photos) + len(scan.duplicate_files)
+            bn_sr = f"স্ক্যান সম্পন্ন—মোট {len(scan.files)}টি ফাইল ({format_bytes(scan.total_bytes_scanned)}) পাওয়া গেছে, যার মধ্যে {dups}টি ডুপ্লিকেট গ্রুপ থেকে {format_bytes(scan.total_reclaimable_bytes)} খালি করা যাবে।"
+            en_sr = f"Scan complete — found {len(scan.files)} files ({format_bytes(scan.total_bytes_scanned)}) with {dups} duplicate groups ({format_bytes(scan.total_reclaimable_bytes)} reclaimable)."
+            return (bn_sr if lang == "bn" else en_sr, en_sr, 0, detected_new_lang)
+        return ("এখনো কোনো স্ক্যান চালানো হয়নি—চাইলে এখনি 'Scan Storage' চালিয়ে দেখে দিচ্ছি।" if lang == "bn" else "No scan has run yet — say 'Smart Scan' and I can start right now.", "No scan yet.", 0, detected_new_lang)
+
+    # Simple quick arithmetic common sense (e.g. "25 + 15", "১২ আর ১৮ কত")
+    m_math = re.search(r"(-?\d+(?:\.\d+)?)\s*([+\-*/x×]|আর|এবং|যোগ|বিয়োগ|গুণ|ভাগ)\s*(-?\d+(?:\.\d+)?)", q)
+    if m_math and any(w in q for w in ("কত", "হয়", "হয়", "=", "+", "-", "*", "/", "plus", "minus", "times", "divide")):
+        try:
+            a_v, op_v, b_v = float(m_math.group(1)), m_math.group(2), float(m_math.group(3))
+            if op_v in ("+", "আর", "এবং", "যোগ"):
+                ans_v = a_v + b_v
+            elif op_v in ("-", "বিয়োগ"):
+                ans_v = a_v - b_v
+            elif op_v in ("*", "x", "×", "গুণ"):
+                ans_v = a_v * b_v
+            elif op_v in ("/", "ভাগ") and b_v != 0:
+                ans_v = a_v / b_v
+            else:
+                ans_v = None
+            if ans_v is not None:
+                fmt_ans = int(ans_v) if ans_v == int(ans_v) else round(ans_v, 2)
+                return (f"উত্তর হলো {fmt_ans}।" if lang == "bn" else f"The answer is {fmt_ans}.", f"The answer is {fmt_ans}.", None, detected_new_lang)
+        except Exception:
+            pass
+
+    if q in {"হ্যাঁ", "হুম", "আচ্ছা", "ঠিক আছে", "ওকে", "ওকে ঠিক আছে", "বলো", "শুনছো", "হ্যালো ভাই", "অ্যাই", "ok", "okay", "yes", "yeah", "sure"}:
+        return ("হ্যাঁ শুনছি! বলুন, ড্রাইভ বা ফোন স্ক্যান করব, নাকি অন্য কিছু দেখব?" if lang == "bn" else "I'm listening! Would you like to run a scan, check duplicates, or check security?", "I'm listening!", None, detected_new_lang)
 
     # 1c. Cultural, religious & polite conversational greetings
     if any(k in q for k in ("জয় শ্রীরাম", "জয় শ্রীরাম", "জয় শ্রী রাম", "জয় শ্রী রাম", "শ্রীরাম", "jai shri ram", "jai shree ram", "jay shri ram", "jay shree ram", "जय श्री राम")):
@@ -1317,14 +1380,15 @@ def build_vip_voice_reply(
 
     # 3. Warm human Greeting / Mic check
     if any(k in q for k in (
-        "hear", "hello", "hi ", "hey", "কেমন আছ", "কী খবর", "ভালো আছ",
+        "hear", "hello", "hi ", "hey", "কেমন আছ", "কী খবর", "ভালো আছ", "শুভ সকাল", "শুভ দুপুর", "শুভ সন্ধ্যা",
+        "গুড মর্নিং", "গুড ইভনিং", "good morning", "good afternoon", "good evening",
         "শুনতে", "হ্যালো", "কেমন", "শুনছ", "কথা বল", "উত্তর দাও", "জবাব দাও", "আছো", "হাই",
         "how are you",
     )):
         en_g = f"I'm doing great, {who}and I can hear you clearly! What can I help you check?"
         bn_g = f"আমি বেশ ভালো আছি! একদম পরিষ্কার শুনতে পাচ্ছি—বলুন কী সাহায্য করতে পারি?"
         hi_g = f"मैं बिल्कुल ठीक हूँ और साफ़ सुन रहा हूँ! बताइए कैसे मदद करूँ?"
-        return (bn_g if lang == "bn" else hi_g if lang == "hi" else en_g, en_g, None, None)
+        return (bn_g if lang == "bn" else hi_g if lang == "hi" else en_g, en_g, None, detected_new_lang)
 
     # 4. Exact Hack / Risk verdict (live inspection of scanned APK/EXE installers!)
     if any(k in q for k in (
@@ -1529,11 +1593,58 @@ def build_vip_voice_reply(
     if any(k in q for k in ("delete", "remove", "clean", "ডিলিট")):
         return ("নিরাপত্তার জন্য আমি অটো-ডিলিট করি না—আগে ফাইল সিলেক্ট করে Delete চাপুন ও অনুমতি দিন।" if lang == "bn" else "For your safety, I never auto-delete. Select files, click Delete, and approve permission.", "Select files first and confirm permission to delete.", None, None)
 
-    # 6. Warm, polite conversational fallback (no robotic wording)
-    en_unk = "I don't have outside info for that, but I'm right here if you want me to check what's taking up space, scan duplicates, or check device security."
-    bn_unk = "এই বিষয়ে সরাসরি তথ্য আমার কাছে নেই, তবে আপনার ডিভাইসে কী বেশি জায়গা খাচ্ছে, ফটো-ভিডিও বা সিকিউরিটি চেক করতে চাইলে বলুন, এখনি দেখে দিচ্ছি।"
-    hi_unk = "इस विषय में मेरे पास बाहर की जानकारी नहीं है, लेकिन फ़ोन की स्टोरेज, फ़ोटो या सुरक्षा जांचने के लिए जो चाहें पूछ सकते हैं।"
-    return (bn_unk if lang == "bn" else hi_unk if lang == "hi" else en_unk, en_unk, None, None)
+    # 6. Warm, polite conversational clarification (natural, zero robotic "no info" phrasing)
+    en_unk = "I didn't quite catch what you need — would you like me to run Smart Scan, check photos or duplicates, check device security, or answer something about your storage?"
+    bn_unk = "আপনার কথাটা পুরোপুরি ধরতে পারিনি—আপনি কি ড্রাইভ বা ফোন স্ক্যান, ফটো-ভিডিও দেখা, ডুপ্লিকেট ফাইল বা সিকিউরিটি চেকের কথা বলছেন? আরেকটু স্পষ্ট করে বলুন।"
+    hi_unk = "मैं आपकी बात पूरी तरह समझ नहीं पाया—क्या आप स्मार्ट स्कैन, फ़ोटो, डुप्लीकेट या सुरक्षा जांच के बारे में पूछ रहे हैं?"
+    return (bn_unk if lang == "bn" else hi_unk if lang == "hi" else en_unk, en_unk, None, detected_new_lang)
+
+
+def build_vip_voice_reply(
+    query: str,
+    language: str = "en",
+    scan: ScanResult | None = None,
+    memory: AIBrainMemory | None = None,
+) -> tuple[str, str, int | None, str | None]:
+    """Conversational Gemini-style assistant with common-sense awareness, repeat/recall, and in-app tools."""
+    q = query.lower().strip()
+    detected_new_lang: str | None = None
+    effective_lang = language
+    lang_map = [
+        (("bengali", "bangla", "বাংলা", "বাংলায়", "বাংলায়"), "bn", "হ্যাঁ, এখন থেকে আমি বাংলায় কথা বলব। বলুন, স্মার্ট স্ক্যান, ফটো নাকি হ্যাক চেক করব?", "Switching to Bengali."),
+        (("english", "ইংরেজি", "ইংরেজিতে"), "en", "Sure! Switching to English now — ask me about photos, duplicates, hack check, or tools.", "Switching to English."),
+        (("hindi", "হিন্দি", "हिंदी"), "hi", "हाँ बिल्कुल! अब से मैं हिंदी में बात करूँगा। बताइए क्या चेक करना है?", "Switching to Hindi."),
+        (("tamil", "তামিল", "தமிழ்"), "ta", "சரி, இப்போது தமிழ் மொழியில் பேசுகிறேன்.", "Switching to Tamil."),
+        (("telugu", "তেলুগু", "తెలుగు"), "te", "సరే, ఇప్పుడు తెలుగులో మాట్లాడుతున్నాను.", "Switching to Telugu."),
+        (("marathi", "মারাঠি", "मराठी"), "mr", "होय, आता मी मराठीत बोलत आहे.", "Switching to Marathi."),
+        (("spanish", "español", "স্প্যানিশ"), "es", "¡Claro! Ahora hablo en español.", "Switching to Spanish."),
+        (("arabic", "আরবি", "العربية"), "ar", "حسناً، سأتحدث بالعربية الآن.", "Switching to Arabic."),
+        (("french", "français", "ফ্রেঞ্চ"), "fr", "D'accord, je parle français maintenant.", "Switching to French."),
+        (("german", "deutsch", "জার্মান"), "de", "Verstanden, ich spreche jetzt Deutsch.", "Switching to German."),
+        (("portuguese", "português", "পর্তুগিজ"), "pt", "Tudo bem, agora falo português.", "Switching to Portuguese."),
+        (("russian", "русский", "রুশ", "রাশিয়ান"), "ru", "Хорошо, теперь я говорю по-русски.", "Switching to Russian."),
+        (("japanese", "日本語", "জাপানি"), "ja", "はい、これからは日本語でお話しします。", "Switching to Japanese."),
+        (("korean", "한국어", "কোরিয়ান"), "ko", "네, 이제 한국어로 말씀드리겠습니다.", "Switching to Korean."),
+        (("chinese", "mandarin", "中文", "চাইনিজ", "চীনা"), "zh", "好的，现在开始我用中文交流。", "Switching to Chinese."),
+        (("italian", "italiano", "ইতালিয়ান"), "it", "Perfetto, ora parlo italiano.", "Switching to Italian."),
+        (("turkish", "türkçe", "তুর্কি"), "tr", "Tamam, artık Türkçe konuşuyorum.", "Switching to Turkish."),
+        (("indonesian", "bahasa", "ইন্দোনেশিয়ান"), "id", "Baik, sekarang saya berbicara Bahasa Indonesia.", "Switching to Indonesian."),
+    ]
+    action_hints = (
+        "ফটো", "ভিডিও", "অডিও", "গান", "স্ক্যান", "হ্যাক", "ভাইরাস", "ডুপ্লিকেট", "ব্যাটারি", "জায়গা", "জায়গা",
+        "কত", "কটা", "বাজে", "তারিখ", "নাম", "করতে পারো", "বললে", "বলছিল", "photo", "video", "scan",
+        "hack", "space", "time", "date", "what did you", "battery", "dup",
+    )
+    for triggers, code, ack_loc, ack_en in lang_map:
+        if any(k in q for k in triggers):
+            detected_new_lang = code
+            effective_lang = code
+            if not any(ah in q for ah in action_hints) and len(q.split()) <= 5:
+                return (ack_loc, ack_en, None, code)
+            break
+
+    msg, en_msg, page, ret_lang = _build_vip_voice_reply_inner(query, language=effective_lang, scan=scan, memory=memory)
+    return (msg, en_msg, page, ret_lang or detected_new_lang)
 
 
 def build_voice_guidance_reply(query: str, language: str = "en") -> tuple[str, int | None]:

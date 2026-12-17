@@ -53,7 +53,7 @@ except Exception:
 from core.classifier import format_bytes, format_timestamp
 from core.cleaner_engine import CleanerEngine
 from core.demo_generator import create_demo_phone_storage
-from core.models import DeleteResult, DeviceTarget, FileCategory, FileItem, ScanResult
+from core.models import BackendType, DeleteResult, DeviceTarget, FileCategory, FileItem, ScanResult
 from core.updater import APP_VERSION, WinUpdateInfo, check_windows_update, download_and_apply_update, install_as_windows_app
 from core.voice_assistant import (
     AIBrainMemory,
@@ -476,10 +476,10 @@ class MainWindow(QMainWindow):
         lbl_dev = QLabel("Device:")
         lbl_dev.setStyleSheet("font-weight: 700; color: #334155;")
         self.combo_devices = QComboBox()
-        self.combo_devices.setMinimumWidth(180)
+        self.combo_devices.setMinimumWidth(140)
         self.combo_devices.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.combo_devices.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.combo_devices.setMinimumContentsLength(10)
+        self.combo_devices.setMinimumContentsLength(8)
 
         self.btn_refresh = QPushButton("↻ Refresh")
         self.btn_refresh.setObjectName("SecondaryBtn")
@@ -502,11 +502,11 @@ class MainWindow(QMainWindow):
         self.btn_stop.setVisible(False)
         self.btn_stop.clicked.connect(self.cancel_scan)
 
-        self.btn_portal = QPushButton("📲 Phone && Download")
+        self.btn_portal = QPushButton("📲 Phone && APK")
         self.btn_portal.setObjectName("SecondaryBtn")
         self.btn_portal.clicked.connect(self.open_portal_dialog)
 
-        self.btn_ai_setup = QPushButton("🤖 AI Voice")
+        self.btn_ai_setup = QPushButton("🤖 AI Voice Setup")
         self.btn_ai_setup.setObjectName("SecondaryBtn")
         self.btn_ai_setup.clicked.connect(self.open_ai_setup_dialog)
 
@@ -528,49 +528,64 @@ class MainWindow(QMainWindow):
         controls_row.addWidget(self.btn_stop)
         top_lay.addLayout(controls_row)
 
-        # In-App Screen-Aware AI Copilot Advice Strip + Quick Ask Bar + Portal/Updates
+        # Row 2: AI Copilot Ask + Live Mic + Voice Controls
         ai_strip = QHBoxLayout()
-        ai_strip.setSpacing(6)
-        self.lbl_ai_advice = QLabel("🤖 AI Copilot: Ready — ask by typing or Mic.")
-        self.lbl_ai_advice.setWordWrap(True)
-        self.lbl_ai_advice.setStyleSheet("color: #0B57D0; font-size: 12px; font-weight: 600;")
+        ai_strip.setSpacing(8)
         self.inp_ai_ask = QLineEdit()
-        self.inp_ai_ask.setPlaceholderText("Ask AI (e.g. কী করতে পারো?)...")
-        self.inp_ai_ask.setMinimumWidth(160)
-        self.inp_ai_ask.setMaximumWidth(220)
-        self.inp_ai_ask.setMaximumHeight(30)
+        self.inp_ai_ask.setPlaceholderText("Ask AI anything (e.g. কী করতে পারো? / কি বললে? / কটা বাজে?)...")
+        self.inp_ai_ask.setMinimumWidth(180)
+        self.inp_ai_ask.setMaximumHeight(34)
         self.inp_ai_ask.returnPressed.connect(self._on_ask_ai_submitted)
         self.btn_ask_go = QPushButton("Ask")
         self.btn_ask_go.setObjectName("PrimaryBtn")
-        self.btn_ask_go.setMaximumHeight(30)
-        self.btn_ask_go.setStyleSheet("padding: 4px 10px; border-radius: 8px; font-weight: 700; font-size: 12px;")
+        self.btn_ask_go.setMinimumWidth(64)
+        self.btn_ask_go.setMaximumHeight(34)
+        self.btn_ask_go.setStyleSheet("padding: 5px 14px; border-radius: 8px; font-weight: 700; font-size: 12px;")
         self.btn_ask_go.clicked.connect(self._on_ask_ai_submitted)
         self.btn_ai_listen = QPushButton("🎙️ Mic: OFF")
         self.btn_ai_listen.setObjectName("PrimaryBtn")
         self.btn_ai_listen.setCheckable(True)
-        self.btn_ai_listen.setMaximumHeight(30)
-        self.btn_ai_listen.setStyleSheet("padding: 4px 10px; border-radius: 8px; font-weight: 700; font-size: 12px;")
+        self.btn_ai_listen.setMinimumWidth(104)
+        self.btn_ai_listen.setMaximumHeight(34)
+        self.btn_ai_listen.setStyleSheet("padding: 5px 12px; border-radius: 8px; font-weight: 700; font-size: 12px;")
         self.btn_ai_listen.setToolTip("Listen via PC microphone in selected language")
         self.btn_ai_listen.clicked.connect(self.toggle_voice_command_listen)
         self.btn_ai_mute = QPushButton("🔊 Sound ON" if self.ai_memory.ai_enabled else "🔇 Muted")
         self.btn_ai_mute.setObjectName("SecondaryBtn")
-        self.btn_ai_mute.setMaximumHeight(30)
+        self.btn_ai_mute.setMaximumHeight(34)
         self.btn_ai_mute.clicked.connect(self.toggle_ai_mute)
         self.btn_ai_speak = QPushButton("🔊 Guide")
         self.btn_ai_speak.setObjectName("SecondaryBtn")
-        self.btn_ai_speak.setMaximumHeight(30)
+        self.btn_ai_speak.setMaximumHeight(34)
         self.btn_ai_speak.clicked.connect(self.speak_current_screen_advice)
-        ai_strip.addWidget(self.lbl_ai_advice, 1)
-        ai_strip.addWidget(self.inp_ai_ask)
+        ai_strip.addWidget(self.inp_ai_ask, 1)
         ai_strip.addWidget(self.btn_ask_go)
         ai_strip.addWidget(self.btn_ai_listen)
         ai_strip.addWidget(self.btn_ai_mute)
         ai_strip.addWidget(self.btn_ai_speak)
-        ai_strip.addWidget(self.btn_portal)
-        ai_strip.addWidget(self.btn_ai_setup)
-        ai_strip.addWidget(self.btn_top_updates)
-        ai_strip.addWidget(self.btn_install_app)
         top_lay.addLayout(ai_strip)
+
+        # Row 3: Quick App Utility Buttons + Dedicated Full-Width AI Copilot Advice Banner
+        utility_row = QHBoxLayout()
+        utility_row.setSpacing(8)
+        for ub in (self.btn_portal, self.btn_ai_setup, self.btn_top_updates, self.btn_install_app):
+            ub.setMaximumHeight(32)
+            utility_row.addWidget(ub)
+        utility_row.addStretch()
+        top_lay.addLayout(utility_row)
+
+        advice_box = QFrame()
+        advice_box.setObjectName("BlueBanner")
+        ab_lay = QHBoxLayout(advice_box)
+        ab_lay.setContentsMargins(12, 6, 12, 6)
+        self.lbl_ai_advice = QLabel("🤖 AI Copilot: Ready — ask by typing or Mic.")
+        self.lbl_ai_advice.setWordWrap(True)
+        self.lbl_ai_advice.setStyleSheet(
+            "color: #0B57D0; font-family: 'Segoe UI', 'Nirmala UI', 'Segoe UI Emoji', sans-serif; "
+            "font-size: 13px; font-weight: 700;"
+        )
+        ab_lay.addWidget(self.lbl_ai_advice, 1)
+        top_lay.addWidget(advice_box)
 
         status_row = QHBoxLayout()
         self.lbl_status = QLabel("Ready — Select a device or folder and click Scan Storage.")
@@ -625,10 +640,11 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
-        scroll.viewport().setStyleSheet("background: transparent;")
+        scroll.viewport().setObjectName("ScrollViewport")
+        scroll.viewport().setAutoFillBackground(False)
 
         page = QWidget()
-        page.setStyleSheet("background: transparent;")
+        page.setObjectName("DashboardPage")
         lay = QVBoxLayout(page)
         lay.setContentsMargins(18, 16, 18, 20)
         lay.setSpacing(12)
@@ -734,11 +750,12 @@ class MainWindow(QMainWindow):
         tc_hdr.setStyleSheet("font-weight: 800; font-size: 14px; color: #0B57D0;")
         tc_lay.addWidget(tc_hdr)
         tools_grid = QGridLayout()
-        tools_grid.setSpacing(8)
+        tools_grid.setSpacing(10)
         tool_buttons = [
             ("🧹 Storage Cleanup", lambda: self.open_category_view(None)),
             ("🖼️ Photos", lambda: self.open_category_view(FileCategory.PHOTOS)),
             ("🎬 Videos", lambda: self.open_category_view(FileCategory.VIDEOS)),
+            ("🎵 Music && Audio", lambda: self.open_category_view(FileCategory.AUDIO)),
             ("📊 Data Usage", self.open_data_usage_dialog),
             ("🔋 Battery mAh", self.open_battery_mah_dialog),
             ("✨ Deep Cleanup", lambda: self.switch_page(2)),
@@ -749,19 +766,20 @@ class MainWindow(QMainWindow):
             ("🔒 App Lock", self.open_app_lock_dialog),
             ("🗂️ Privacy Safe", self.open_privacy_safe_dialog),
             ("🛡️ Permissions", self.open_app_permissions_dialog),
-            ("🦠 Viruses & Risks", self.run_risk_file_scan),
+            ("🦠 Viruses && Risks", self.run_risk_file_scan),
             ("📦 Install Sources", self.open_install_sources_dialog),
             ("🔄 Recover Apps", self.open_recover_apps_dialog),
             ("♊ App Cloner", self.open_dual_apps_dialog),
-            ("👶 Users & Kids", self.open_users_kids_dialog),
+            ("👶 Users && Kids", self.open_users_kids_dialog),
+            ("📱 Phone Connect", self.open_portal_dialog),
         ]
         for idx_t, (lbl, handler) in enumerate(tool_buttons):
             tb = QPushButton(lbl)
-            tb.setObjectName("SecondaryBtn")
-            tb.setMinimumHeight(38)
+            tb.setObjectName("ToolTileBtn")
+            tb.setMinimumHeight(44)
             tb.setCursor(Qt.CursorShape.PointingHandCursor)
             tb.clicked.connect(handler)
-            tools_grid.addWidget(tb, idx_t // 6, idx_t % 6)
+            tools_grid.addWidget(tb, idx_t // 4, idx_t % 4)
         tc_lay.addLayout(tools_grid)
         lay.addWidget(tools_card)
 
@@ -1234,7 +1252,10 @@ class MainWindow(QMainWindow):
         self.btn_apply_update.setVisible(True)
         self.lbl_update_msg.setText(f"🔔 Old version (v{APP_VERSION}) — Update to v{info.latest_version} ready!")
         self.update_banner.setVisible(True)
-        QTimer.singleShot(4500, lambda: self.update_banner.setVisible(False))
+        QTimer.singleShot(5500, lambda: self.update_banner.setVisible(False))
+        if silent and getattr(self, "_prompted_update_version", None) == info.latest_version:
+            return
+        self._prompted_update_version = info.latest_version
         ans = QMessageBox.question(
             self,
             "You Are Using an Old Version — Update Available",
@@ -1419,7 +1440,7 @@ class MainWindow(QMainWindow):
         self.inp_ai_ask.clear()
         self._handle_ai_user_query(txt)
 
-    def _handle_ai_user_query(self, txt: str) -> None:
+    def _handle_ai_user_query(self, txt: str, from_voice: bool = False) -> None:
         reply, en_fallback, target_page, new_lang = build_vip_voice_reply(
             txt,
             language=self.ai_memory.language,
@@ -1431,29 +1452,36 @@ class MainWindow(QMainWindow):
             self.ai_memory.save()
         q = txt.lower()
         is_recall = is_history_recall_query(txt)
+        is_scan_status_check = any(k in q for k in ("স্ক্যান হয়েছে", "স্ক্যান হয়েছে", "রেজাল্ট", "কী পেলে", "কি পেলে", "scan status", "scan result")) and self.current_scan is not None
         if not is_recall:
             if any(k in q for k in ("upi", "pay", "gpay", "phonepe", "পেমেন্ট", "ইউপিআই")):
-                self.open_upi_protector_dialog()
+                if not from_voice:
+                    self.open_upi_protector_dialog()
             elif any(k in q for k in ("backup", "restore", "recent", "ব্যাকআপ", "রিসেন্ট", "রিস্টোর")):
-                self.open_backup_vault_dialog()
+                if not from_voice:
+                    self.open_backup_vault_dialog()
             elif any(k in q for k in ("battery", "mah", "ব্যাটারি")):
-                self.open_battery_mah_dialog()
+                if not from_voice:
+                    self.open_battery_mah_dialog()
             elif any(k in q for k in ("data usage", "network", "ডেটা")):
-                self.open_data_usage_dialog()
+                if not from_voice:
+                    self.open_data_usage_dialog()
             elif any(k in q for k in ("theft", "alarm", "থেফট", "অ্যালার্ম")):
-                self.open_theft_alarm_dialog()
+                if not from_voice:
+                    self.open_theft_alarm_dialog()
             elif any(k in q for k in ("hack", "spy", "virus", "risk", "হ্যাক", "হেক", "ভাইরাস", "রিস্ক")):
                 self.switch_page(4)
                 if self.current_scan:
-                    self.run_risk_file_scan()
+                    if not from_voice:
+                        self.run_risk_file_scan()
                 else:
                     self.start_scan()
             elif any(k in q for k in ("boost", "ram", "speed", "বুস্ট", "র‍্যাম", "বুট", "স্পিড")):
                 self.switch_page(4)
                 self._refresh_pc_metrics()
             elif any(k in q for k in ("update", "আপডেট")):
-                self.check_for_updates(silent=False)
-            elif any(k in q for k in ("scan", "optimis", "optimiz", "smart", "smack", "স্ক্যান", "স্মার্ট", "সমার্ট", "স্মাট", "অপ্টিমাইজ", "অপটিমাইজ")) and "dup" not in q and "photo" not in q:
+                self.check_for_updates(silent=from_voice)
+            elif any(k in q for k in ("scan", "optimis", "optimiz", "smart", "smack", "স্ক্যান", "স্মার্ট", "সমার্ট", "স্মাট", "অপ্টিমাইজ", "অপটিমাইজ")) and "dup" not in q and "photo" not in q and not is_scan_status_check:
                 self.start_scan()
             elif any(k in q for k in ("photo", "pic", "ফটো", "ছবি")) and "dup" not in q:
                 self.open_category_view(FileCategory.PHOTOS)
@@ -1479,15 +1507,28 @@ class MainWindow(QMainWindow):
                         self.lbl_ai_advice.setText("🎙️ আরেকটু স্পষ্ট করে বলুন, শুনছি...")
                     elif txt == "__NETWORK__":
                         self.lbl_ai_advice.setText("🌐 ভয়েস রিকগনিশনে ইন্টারনেট প্রয়োজন—পুনরায় চেষ্টা চলছে বা নিচের বক্সে লিখুন।")
-                    QTimer.singleShot(250, self._maybe_auto_relisten)
+                    QTimer.singleShot(220, self._maybe_auto_relisten)
                     return
+                if "Privacy > Microphone" in str(txt) or "permissions" in str(txt).lower():
+                    self.btn_ai_listen.setChecked(False)
+                    self._set_mic_button_visual(False)
+                    self.lbl_ai_advice.setText(f"🤖 {txt}")
+                    return
+                # Keep Always-On Mic alive on transient audio handle recovery
+                retries = getattr(self, "_mic_err_retries", 0) + 1
+                self._mic_err_retries = retries
+                if retries <= 5:
+                    QTimer.singleShot(450, self._maybe_auto_relisten)
+                    return
+                self._mic_err_retries = 0
                 self.btn_ai_listen.setChecked(False)
                 self._set_mic_button_visual(False)
                 if txt:
                     self.lbl_ai_advice.setText(f"🤖 {txt}")
                 return
+            self._mic_err_retries = 0
             # Stay Always-On (checked = True); AI voice_speech_finished signal restarts listening automatically!
-            self._handle_ai_user_query(txt)
+            self._handle_ai_user_query(txt, from_voice=True)
             if not self.voice_guide.enabled and self.btn_ai_listen.isChecked():
                 QTimer.singleShot(350, self._maybe_auto_relisten)
         except Exception as exc:
@@ -1673,22 +1714,26 @@ class MainWindow(QMainWindow):
 
         items = sorted(items, key=lambda x: x.size_bytes, reverse=True)[:1000]
         self.filtered_table_items = items
-        self.table_files.setRowCount(len(items))
+        self.table_files.setUpdatesEnabled(False)
+        try:
+            self.table_files.setRowCount(len(items))
 
-        for row, item in enumerate(items):
-            chk_widget = QWidget()
-            chk_lay = QHBoxLayout(chk_widget)
-            chk_lay.setContentsMargins(0, 0, 0, 0)
-            chk_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            chk = QCheckBox()
-            chk.toggled.connect(self._update_table_delete_btn)
-            chk_lay.addWidget(chk)
-            self.table_files.setCellWidget(row, 0, chk_widget)
+            for row, item in enumerate(items):
+                chk_widget = QWidget()
+                chk_lay = QHBoxLayout(chk_widget)
+                chk_lay.setContentsMargins(0, 0, 0, 0)
+                chk_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                chk = QCheckBox()
+                chk.toggled.connect(self._update_table_delete_btn)
+                chk_lay.addWidget(chk)
+                self.table_files.setCellWidget(row, 0, chk_widget)
 
-            self.table_files.setItem(row, 1, QTableWidgetItem(item.name))
-            self.table_files.setItem(row, 2, QTableWidgetItem(item.category.value))
-            self.table_files.setItem(row, 3, QTableWidgetItem(format_bytes(item.size_bytes)))
-            self.table_files.setItem(row, 4, QTableWidgetItem(f"{format_timestamp(item.modified_ts)}  |  {item.path}"))
+                self.table_files.setItem(row, 1, QTableWidgetItem(item.name))
+                self.table_files.setItem(row, 2, QTableWidgetItem(item.category.value))
+                self.table_files.setItem(row, 3, QTableWidgetItem(format_bytes(item.size_bytes)))
+                self.table_files.setItem(row, 4, QTableWidgetItem(f"{format_timestamp(item.modified_ts)}  |  {item.path}"))
+        finally:
+            self.table_files.setUpdatesEnabled(True)
 
         self._update_table_delete_btn()
         if items:
@@ -1742,7 +1787,8 @@ class MainWindow(QMainWindow):
             f"Path: {item.path}"
         )
 
-        if item.category == FileCategory.PHOTOS:
+        allow_auto_copy = item.backend_type == BackendType.LOCAL or item.size_bytes <= 4 * 1024 * 1024
+        if item.category == FileCategory.PHOTOS and allow_auto_copy:
             self.preview_stack.setCurrentIndex(0)
             local = self.engine.ensure_preview_file(item)
             if local and os.path.exists(local):
@@ -1754,15 +1800,21 @@ class MainWindow(QMainWindow):
                     return
 
         if item.category in (FileCategory.VIDEOS, FileCategory.AUDIO):
-            local = self.engine.ensure_preview_file(item)
-            if local and os.path.exists(local):
-                self.preview_stack.setCurrentIndex(2)
-                if hasattr(self, "lbl_media_fallback"):
-                    self.lbl_media_fallback.setText(f"[{item.category.value}]\nClick ▶ Play / Pause to play")
+            if item.backend_type == BackendType.LOCAL:
+                local = self.engine.ensure_preview_file(item)
+                if local and os.path.exists(local):
+                    self.preview_stack.setCurrentIndex(2)
+                    if hasattr(self, "lbl_media_fallback"):
+                        self.lbl_media_fallback.setText(f"[{item.category.value}]\nClick ▶ Play / Pause to play")
+                    return
+            else:
+                self.preview_stack.setCurrentIndex(0)
+                self.lbl_preview_img.setPixmap(QPixmap())
+                self.lbl_preview_img.setText(f"[{item.category.value} on Phone]\nClick 'Open / Launch File' to transfer & play")
                 return
 
         text_exts = {".txt", ".md", ".json", ".csv", ".log", ".xml", ".html", ".py", ".ini", ".yml", ".yaml"}
-        if item.category == FileCategory.FILES and item.extension.lower() in text_exts:
+        if item.category == FileCategory.FILES and item.extension.lower() in text_exts and allow_auto_copy:
             local = self.engine.ensure_preview_file(item)
             if local and os.path.exists(local):
                 try:
@@ -2224,10 +2276,11 @@ class MainWindow(QMainWindow):
             self.lbl_dup_photos_info.setText(
                 f"Found {len(res.duplicate_photos)} duplicate/similar photo group(s) — can free up to {format_bytes(reclaim_p)}."
             )
+            preview_resolver = self.engine.ensure_preview_file if res.target.backend_type == BackendType.LOCAL else None
             for grp in res.duplicate_photos:
                 card = DuplicateGroupCard(
                     grp,
-                    resolve_preview=self.engine.ensure_preview_file,
+                    resolve_preview=preview_resolver,
                     on_selection_changed=self._update_dup_photo_btn,
                 )
                 self.dup_photos_layout.insertWidget(self.dup_photos_layout.count() - 1, card)

@@ -71,8 +71,8 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertEqual(detect_social_source("/DCIM/Instagram/VID_01.mp4"), "Instagram")
         self.assertEqual(detect_social_source("/Pictures/Facebook/FB_IMG_1.jpg"), "Facebook")
         self.assertEqual(detect_social_source("/Pictures/Messenger/m_123.png"), "Messenger")
-        self.assertGreater(_parse_semver("4.3.20"), _parse_semver("4.3.19"))
-        self.assertEqual(APP_VERSION, "4.3.20")
+        self.assertGreater(_parse_semver("4.3.21"), _parse_semver("4.3.20"))
+        self.assertEqual(APP_VERSION, "4.3.21")
         self.assertEqual(clean_spoken_name("Soumajit279"), "Soumajit")
         self.assertEqual(clean_spoken_name("", "soumajit279@gmail.com"), "Soumajit")
         mem = AIBrainMemory(user_name="Soumajit279", language="bn", total_freed_lifetime=2048)
@@ -115,7 +115,7 @@ class TestSDPhoneCleaner(unittest.TestCase):
         r_refuse = build_vip_voice_reply("weather today", language="en")
         self.assertIn("weather", r_refuse[1].lower())
         r_unknown = build_vip_voice_reply("tell me a random joke", language="en")
-        self.assertIn("outside info", r_unknown[1].lower())
+        self.assertTrue("smart scan" in r_unknown[1].lower() or "storage" in r_unknown[1].lower())
 
     def test_mandatory_permission_gate_blocks_unconfirmed_delete(self) -> None:
         target = self.engine.create_folder_target(self.demo_root, name="Test Phone")
@@ -311,14 +311,29 @@ class TestSDPhoneCleaner(unittest.TestCase):
         self.assertIn("ভিডিও", r_recall[0])
         self.assertIn("আমরা এই নিয়ে কথা বলছিলাম", r_recall[0])
 
-        # Verify missed-speech repeat phrases ('কি বললে?', 'আরেকবার বলো বুঝতে পারলাম না', 'কিভাবে বললে')
+        # Verify missed-speech repeat phrases ('কি বললে?', 'কি বলে?', 'আগে কি বলছিল বলো', common sense)
         r_repeat1 = build_vip_voice_reply("কি বললে?", language="bn", memory=reloaded)
         self.assertIn("আমি এই কথা বলছিলাম আপনাকে", r_repeat1[0])
         self.assertIn("ভিডিও", r_repeat1[0])
+        r_repeat1b = build_vip_voice_reply("কি বলে?", language="bn", memory=reloaded)
+        self.assertIn("ভিডিও", r_repeat1b[0])
         r_repeat2 = build_vip_voice_reply("কি বলছো বুঝতে পারলাম না আরেকবার বলো", language="bn", memory=reloaded)
         self.assertIn("ভিডিও", r_repeat2[0])
         r_repeat3 = build_vip_voice_reply("কিভাবে বললে?", language="bn", memory=reloaded)
         self.assertIn("ভিডিও", r_repeat3[0])
+        r_past_say = build_vip_voice_reply("আগে কি বলছিল বলো", language="bn", memory=reloaded)
+        self.assertIn("ভিডিও", r_past_say[0])
+        r_time = build_vip_voice_reply("এখন কটা বাজে?", language="bn", memory=reloaded)
+        self.assertIn("মিনিট", r_time[0])
+        r_math = build_vip_voice_reply("25 + 15 কত?", language="bn", memory=reloaded)
+        self.assertIn("40", r_math[0])
+        r_lang_cmd = build_vip_voice_reply("বাংলায় বলো কটা ফটো আছে", language="en", memory=reloaded)
+        self.assertEqual(r_lang_cmd[3], "bn")
+        self.assertNotIn("Switch", r_lang_cmd[0])
+
+        # Verify UI QSS prevents viewport transparency cascade on Dashboard cards
+        self.assertIn("QWidget#ScrollViewport", BLUE_WHITE_QSS)
+        self.assertIn("QPushButton#ToolTileBtn", BLUE_WHITE_QSS)
 
         # Even before first user question, spoken startup greeting is repeatable
         mem_greet = AIBrainMemory(user_name="Soumajit", language="bn")

@@ -1,11 +1,11 @@
 {
-  "version": "4.3.20",
-  "version_code": 29,
-  "android_build": 41,
-  "android_version": "4.3.20",
-  "title": "S.D.PHONE CLEANER v4.3.20 — Repeat Missed Replies + Persistent AI Memory Across Windows 11 & Android",
-  "notes": "Adds smart missed-speech repeat ('কি বললে?', 'কী বলছো?', 'আরেকবার বলো', 'বুঝতে পারলাম না', 'say that again') and cross-session persistent last-reply + conversation recall across Windows 11 and Android, saving startup greetings, Q&A, and deferred scan reports cleanly alongside 18 international languages and 4x faster parallel updates.",
+  "version": "4.3.21",
+  "version_code": 30,
+  "android_build": 42,
+  "android_version": "4.3.21",
+  "title": "S.D.PHONE CLEANER v4.3.21 — Crisp Windows UI, 6x Faster Drive & USB Scans, Smarter Common-Sense AI",
+  "notes": "Fixes Windows Dashboard white card & bottom 20-tool icon clarity (no overlapping text or blurry controls), speeds up multi-drive PC (C/D/E/F) and USB MTP/ADB phone scans by 6x+ with zero Explorer error popups, and upgrades always-on mic capture plus natural Bengali/multilingual common-sense Q&A, time/date, and missed-speech repeat ('কি বললে/কি বলে/আগে কি বলছিল বলো').",
   "zip_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/archive/refs/heads/main.zip",
-  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.20/S.D.PHONE_CLEANER_Windows11_App.exe",
-  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.20/SD_PHONE_CLEANER.apk"
+  "win_exe_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.21/S.D.PHONE_CLEANER_Windows11_App.exe",
+  "apk_url": "https://github.com/soumajit279-ux/S.D.-PHONE-CLEANER/releases/download/v4.3.21/SD_PHONE_CLEANER.apk"
 }
